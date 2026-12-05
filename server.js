@@ -1,4 +1,3 @@
-
 const express = require("express");
 const youtubedl = require("youtube-dl-exec");
 
@@ -25,7 +24,7 @@ app.get("/ads.txt", (req, res) => {
 app.get("/", (req, res) => {
   res.send(`
     <!DOCTYPE html>
-    <html>
+    <html lang="en">
     <head>
       <meta charset="UTF-8">
       <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -38,86 +37,212 @@ app.get("/", (req, res) => {
         crossorigin="anonymous"></script>
 
       <style>
+        :root {
+          --bg-top: #eef2ff;
+          --bg-bottom: #f4f6fb;
+          --card: #ffffff;
+          --text: #0f172a;
+          --muted: #64748b;
+          --border: #e2e8f0;
+          --primary: #2563eb;
+          --primary-hover: #1d4ed8;
+          --success: #16a34a;
+          --success-hover: #15803d;
+          --danger: #dc2626;
+          --danger-bg: #fef2f2;
+          --danger-border: #fecaca;
+        }
+
         * {
           box-sizing: border-box;
         }
 
         body {
-          font-family: Arial, sans-serif;
-          text-align: center;
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif;
+          color: var(--text);
           margin: 0;
-          padding: 30px 15px;
-          background: #f4f4f9;
+          padding: 24px 16px 40px;
+          min-height: 100vh;
+          background: linear-gradient(180deg, var(--bg-top) 0%, var(--bg-bottom) 420px);
+        }
+
+        .page-wrap {
+          max-width: 760px;
+          margin: 0 auto;
         }
 
         .container {
-          background: white;
-          padding: 40px;
-          border-radius: 12px;
+          background: var(--card);
+          padding: 36px 32px;
+          border-radius: 16px;
+          border: 1px solid var(--border);
+          box-shadow: 0 12px 30px rgba(15, 23, 42, 0.08);
+          max-width: 480px;
+          margin: 0 auto;
+          text-align: center;
+        }
+
+        .pill {
           display: inline-block;
-          box-shadow: 0 4px 10px rgba(0,0,0,0.1);
-          width: 420px;
-          max-width: 100%;
+          font-size: 12px;
+          font-weight: 700;
+          letter-spacing: 0.04em;
+          text-transform: uppercase;
+          color: var(--primary);
+          background: #eff6ff;
+          border: 1px solid #bfdbfe;
+          padding: 5px 12px;
+          border-radius: 999px;
+          margin-bottom: 12px;
         }
 
         h1 {
-          color: #333;
-          margin-bottom: 5px;
+          color: var(--text);
+          font-size: 30px;
+          line-height: 1.2;
+          margin: 0 0 8px;
+          letter-spacing: -0.02em;
         }
 
-        p {
-          color: #666;
+        .subtitle {
+          color: var(--muted);
           font-size: 14px;
-          margin-bottom: 25px;
+          line-height: 1.5;
+          margin: 0 0 24px;
         }
 
-        input {
-          width: 100%;
-          padding: 12px;
-          margin-bottom: 15px;
-          border: 1px solid #ccc;
-          border-radius: 6px;
+        .input-row {
+          display: flex;
+          gap: 8px;
+          margin-bottom: 12px;
+        }
+
+        input[type="text"] {
+          flex: 1;
+          min-width: 0;
+          padding: 12px 14px;
+          border: 1px solid #cbd5e1;
+          border-radius: 10px;
           font-size: 14px;
+          color: var(--text);
+          background: #f8fafc;
+          transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
         }
 
-        button {
-          width: 100%;
-          padding: 12px;
-          background: #007bff;
-          color: white;
-          border: none;
-          border-radius: 6px;
-          font-size: 16px;
+        input[type="text"]:focus {
+          outline: none;
+          background: #ffffff;
+          border-color: var(--primary);
+          box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+        }
+
+        .paste-btn {
+          padding: 0 14px;
+          border-radius: 10px;
+          border: 1px solid #cbd5e1;
+          background: #f1f5f9;
+          color: #334155;
+          font-size: 13px;
+          font-weight: 600;
           cursor: pointer;
+          white-space: nowrap;
+          transition: background 0.15s, border-color 0.15s;
         }
 
-        button:hover {
-          background: #0056b3;
+        .paste-btn:hover {
+          background: #e2e8f0;
+          border-color: #94a3b8;
+        }
+
+        .grab-btn {
+          width: 100%;
+          padding: 13px 18px;
+          background: var(--primary);
+          color: #ffffff;
+          border: none;
+          border-radius: 10px;
+          font-size: 15px;
+          font-weight: 700;
+          cursor: pointer;
+          transition: background 0.15s, transform 0.1s, opacity 0.15s;
+          box-shadow: 0 6px 16px rgba(37, 99, 235, 0.25);
+        }
+
+        .grab-btn:hover:not(:disabled) {
+          background: var(--primary-hover);
+        }
+
+        .grab-btn:active:not(:disabled) {
+          transform: translateY(1px);
+        }
+
+        .grab-btn:disabled {
+          opacity: 0.65;
+          cursor: not-allowed;
         }
 
         #result {
           margin-top: 20px;
           font-size: 14px;
-          word-break: break-all;
+          line-height: 1.5;
+          word-break: break-word;
         }
 
-        #result a {
+        .loading {
+          display: inline-flex;
+          align-items: center;
+          gap: 8px;
+          color: var(--muted);
+          font-weight: 500;
+        }
+
+        .spinner {
+          width: 16px;
+          height: 16px;
+          border: 2px solid #cbd5e1;
+          border-top-color: var(--primary);
+          border-radius: 50%;
+          animation: spin 0.75s linear infinite;
+        }
+
+        @keyframes spin {
+          to { transform: rotate(360deg); }
+        }
+
+        .download-btn {
           display: inline-block;
-          padding: 10px 20px;
-          background: #28a745;
-          color: white;
+          padding: 11px 22px;
+          background: var(--success);
+          color: #ffffff !important;
           text-decoration: none;
-          border-radius: 6px;
-          font-weight: bold;
+          border-radius: 10px;
+          font-weight: 700;
+          font-size: 14px;
+          box-shadow: 0 6px 14px rgba(22, 163, 74, 0.22);
+          transition: background 0.15s, transform 0.1s;
         }
 
-        #result a:hover {
-          background: #218838;
+        .download-btn:hover {
+          background: var(--success-hover);
+          transform: translateY(-1px);
         }
 
-        .error {
-          color: #dc3545;
-          font-weight: bold;
+        .error-box {
+          color: var(--danger);
+          background: var(--danger-bg);
+          border: 1px solid var(--danger-border);
+          padding: 10px 14px;
+          border-radius: 10px;
+          font-weight: 600;
+          display: inline-block;
+        }
+
+        .helper-note {
+          margin-top: 18px;
+          padding-top: 16px;
+          border-top: 1px solid var(--border);
+          font-size: 12px;
+          color: var(--muted);
         }
 
         /* ADSENSE AD CONTAINERS */
@@ -125,7 +250,7 @@ app.get("/", (req, res) => {
         .ad-container {
           width: 100%;
           max-width: 728px;
-          margin: 20px auto 30px;
+          margin: 18px auto 24px;
           min-height: 90px;
         }
 
@@ -134,93 +259,136 @@ app.get("/", (req, res) => {
           width: 100%;
         }
 
+        .footer {
+          text-align: center;
+          margin-top: 28px;
+          font-size: 12px;
+          color: var(--muted);
+        }
+
         @media (max-width: 480px) {
           body {
-            padding: 20px 10px;
+            padding: 16px 10px 32px;
           }
 
           .container {
-            padding: 25px;
+            padding: 24px 18px;
+            border-radius: 14px;
+          }
+
+          h1 {
+            font-size: 26px;
+          }
+
+          .input-row {
+            flex-direction: column;
+          }
+
+          .paste-btn {
+            padding: 9px 12px;
           }
         }
       </style>
     </head>
 
     <body>
+      <div class="page-wrap">
 
-      <!-- AD UNIT 1: TOP BANNER -->
+        <!-- AD UNIT 1: TOP BANNER -->
+        <div class="ad-container">
+          <ins class="adsbygoogle"
+               style="display:block"
+               data-ad-client="ca-pub-6600474514823885"
+               data-ad-slot="2855697695"
+               data-ad-format="auto"
+               data-full-width-responsive="true"></ins>
+        </div>
 
-      <div class="ad-container">
-        <ins class="adsbygoogle"
-             style="display:block"
-             data-ad-client="ca-pub-6600474514823885"
-             data-ad-slot="2855697695"
-             data-ad-format="auto"
-             data-full-width-responsive="true"></ins>
+        <script>
+          (adsbygoogle = window.adsbygoogle || []).push({});
+        </script>
+
+        <!-- MAIN DOWNLOADER -->
+        <main class="container">
+          <div class="pill">Free Media Tool</div>
+          <h1>VidGrab</h1>
+          <p class="subtitle">Download video and media instantly</p>
+
+          <div class="input-row">
+            <input
+              type="text"
+              id="urlInput"
+              placeholder="Paste video link here..."
+              autocomplete="off"
+            >
+            <button type="button" class="paste-btn" onclick="pasteLink()">Paste</button>
+          </div>
+
+          <button type="button" class="grab-btn" id="grabBtn" onclick="startDownload()">
+            Grab Link
+          </button>
+
+          <div id="result" aria-live="polite"></div>
+
+          <div class="helper-note">
+            Only download media you have permission to save.
+          </div>
+        </main>
+
+        <!-- AD UNIT 2: MAIN AD -->
+        <div class="ad-container">
+          <ins class="adsbygoogle"
+               style="display:block"
+               data-ad-client="ca-pub-6600474514823885"
+               data-ad-slot="6589773621"
+               data-ad-format="auto"
+               data-full-width-responsive="true"></ins>
+        </div>
+
+        <script>
+          (adsbygoogle = window.adsbygoogle || []).push({});
+        </script>
+
+        <footer class="footer">
+          VidGrab &middot; Fast &amp; Simple Media Link Extractor
+        </footer>
+
       </div>
-
-      <script>
-        (adsbygoogle = window.adsbygoogle || []).push({});
-      </script>
-
-      <!-- MAIN DOWNLOADER -->
-
-      <div class="container">
-
-        <h1>VidGrab</h1>
-
-        <p>Download video and media instantly</p>
-
-        <input
-          type="text"
-          id="urlInput"
-          placeholder="Paste video link here..."
-        >
-
-        <button onclick="startDownload()">
-          Grab Link
-        </button>
-
-        <div id="result"></div>
-
-      </div>
-
-      <!-- AD UNIT 2: MAIN AD -->
-
-      <div class="ad-container">
-        <ins class="adsbygoogle"
-             style="display:block"
-             data-ad-client="ca-pub-6600474514823885"
-             data-ad-slot="6589773621"
-             data-ad-format="auto"
-             data-full-width-responsive="true"></ins>
-      </div>
-
-      <script>
-        (adsbygoogle = window.adsbygoogle || []).push({});
-      </script>
 
       <!-- DOWNLOADER JAVASCRIPT -->
-
       <script>
-        async function startDownload() {
+        async function pasteLink() {
+          const input = document.getElementById("urlInput");
+          try {
+            const text = await navigator.clipboard.readText();
+            if (text) {
+              input.value = text.trim();
+              input.focus();
+            }
+          } catch {
+            input.focus();
+          }
+        }
 
-          const url = document.getElementById('urlInput').value.trim();
-          const resultDiv = document.getElementById('result');
+        async function startDownload() {
+          const url = document.getElementById("urlInput").value.trim();
+          const resultDiv = document.getElementById("result");
+          const grabBtn = document.getElementById("grabBtn");
 
           if (!url) {
-            return alert('Please paste a link first!');
+            resultDiv.innerHTML = '<div class="error-box">Please paste a link first!</div>';
+            document.getElementById("urlInput").focus();
+            return;
           }
 
-          resultDiv.textContent = "Processing link...";
-          resultDiv.className = "";
+          grabBtn.disabled = true;
+          resultDiv.innerHTML = '<div class="loading"><span class="spinner"></span>Processing link...</div>';
 
           try {
-
-            const res = await fetch('/api/download', {
-              method: 'POST',
+            const res = await fetch("/api/download", {
+              method: "POST",
               headers: {
-                'Content-Type': 'application/json'
+                "Content-Type": "application/json"
               },
               body: JSON.stringify({ url })
             });
@@ -228,34 +396,35 @@ app.get("/", (req, res) => {
             const data = await res.json();
 
             if (res.ok && data.downloadUrl) {
-
-              const link = document.createElement('a');
-
+              const link = document.createElement("a");
               link.href = data.downloadUrl;
-              link.target = '_blank';
-              link.rel = 'noopener noreferrer';
-              link.textContent = 'Download File Now';
+              link.target = "_blank";
+              link.rel = "noopener noreferrer";
+              link.className = "download-btn";
+              link.textContent = "Download File Now";
 
               resultDiv.replaceChildren(link);
-
             } else {
-
-              resultDiv.textContent =
-                "Error: " + (data.error || "Failed to process.");
-
-              resultDiv.className = "error";
-
+              const box = document.createElement("div");
+              box.className = "error-box";
+              box.textContent = "Error: " + (data.error || "Failed to process.");
+              resultDiv.replaceChildren(box);
             }
-
           } catch (err) {
-
-            resultDiv.textContent =
-              "Error connecting to server.";
-
-            resultDiv.className = "error";
-
+            const box = document.createElement("div");
+            box.className = "error-box";
+            box.textContent = "Error connecting to server.";
+            resultDiv.replaceChildren(box);
+          } finally {
+            grabBtn.disabled = false;
           }
         }
+
+        document.getElementById("urlInput").addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            startDownload();
+          }
+        });
       </script>
 
     </body>
@@ -277,7 +446,6 @@ app.get("/api/health", (req, res) => {
 
 function validateUrl(value) {
   try {
-
     const parsed = new URL(value);
 
     if (!["http:", "https:"].includes(parsed.protocol)) {
@@ -298,10 +466,38 @@ function validateUrl(value) {
     }
 
     return true;
-
   } catch {
     return false;
   }
+}
+
+function pickBestUrl(info) {
+  if (info && info.url) {
+    return info.url;
+  }
+
+  const formats = Array.isArray(info && info.formats)
+    ? info.formats.filter((f) => f && f.url)
+    : [];
+
+  if (!formats.length) {
+    return null;
+  }
+
+  const progressiveMp4 = formats.find(
+    (f) =>
+      f.ext === "mp4" &&
+      f.vcodec &&
+      f.vcodec !== "none" &&
+      f.acodec &&
+      f.acodec !== "none"
+  );
+
+  if (progressiveMp4) {
+    return progressiveMp4.url;
+  }
+
+  return formats[formats.length - 1].url;
 }
 
 // ==========================================
@@ -309,8 +505,7 @@ function validateUrl(value) {
 // ==========================================
 
 app.post("/api/download", async (req, res) => {
-
-  const { url } = req.body;
+  const { url } = req.body || {};
 
   if (!url || !validateUrl(url)) {
     return res.status(400).json({
@@ -319,23 +514,17 @@ app.post("/api/download", async (req, res) => {
   }
 
   try {
-
     const output = await youtubedl(url, {
       dumpSingleJson: true,
       noPlaylist: true,
       noWarnings: true,
       skipDownload: true,
-
       userAgent:
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-
       extractorArgs: "youtube:player_client=android,web"
     });
 
-    const videoUrl =
-      output.url ||
-      (output.formats &&
-       output.formats[output.formats.length - 1].url);
+    const videoUrl = pickBestUrl(output);
 
     if (!videoUrl) {
       return res.status(500).json({
@@ -346,15 +535,12 @@ app.post("/api/download", async (req, res) => {
     res.json({
       downloadUrl: videoUrl
     });
-
   } catch (error) {
-
     console.error("Downloader error:", error.message);
 
     res.status(500).json({
       error: "Could not process this link. Try another video or platform."
     });
-
   }
 });
 
