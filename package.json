@@ -1,12 +1,14 @@
+
 {
   "name": "vidgrab-downloader",
-  "version": "1.0.0",
+  "version": "2.0.0",
+  "description": "VidGrab multi-platform media link extractor",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
   "dependencies": {
-    "express": "^4.19.2",
-    "youtube-dl-exec": "^2.4.12"
+    "express": "^4.21.2",
+    "youtube-dl-exec": "^3.0.20"
   }
 }
