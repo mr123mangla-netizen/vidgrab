@@ -38,19 +38,21 @@ app.get("/", (req, res) => {
 
       <style>
         :root {
-          --bg-top: #eef2ff;
-          --bg-bottom: #f4f6fb;
-          --card: #ffffff;
-          --text: #0f172a;
-          --muted: #64748b;
-          --border: #e2e8f0;
-          --primary: #2563eb;
-          --primary-hover: #1d4ed8;
+          --bg-black: #050507;
+          --bg-elevated: #0b0c10;
+          --card: #101218;
+          --input-bg: #07080b;
+          --text: #f8fafc;
+          --muted: #94a3b8;
+          --border: #222632;
+          --border-focus: #6366f1;
+          --primary: #4f46e5;
+          --primary-hover: #4338ca;
           --success: #16a34a;
           --success-hover: #15803d;
-          --danger: #dc2626;
-          --danger-bg: #fef2f2;
-          --danger-border: #fecaca;
+          --danger: #fca5a5;
+          --danger-bg: rgba(220, 38, 38, 0.14);
+          --danger-border: rgba(248, 113, 113, 0.35);
         }
 
         * {
@@ -63,7 +65,7 @@ app.get("/", (req, res) => {
           margin: 0;
           padding: 24px 16px 40px;
           min-height: 100vh;
-          background: linear-gradient(180deg, var(--bg-top) 0%, var(--bg-bottom) 420px);
+          background: radial-gradient(circle at top, #141726 0%, var(--bg-black) 55%);
         }
 
         .page-wrap {
@@ -76,7 +78,7 @@ app.get("/", (req, res) => {
           padding: 36px 32px;
           border-radius: 16px;
           border: 1px solid var(--border);
-          box-shadow: 0 12px 30px rgba(15, 23, 42, 0.08);
+          box-shadow: 0 20px 45px rgba(0, 0, 0, 0.65);
           max-width: 480px;
           margin: 0 auto;
           text-align: center;
@@ -88,9 +90,9 @@ app.get("/", (req, res) => {
           font-weight: 700;
           letter-spacing: 0.04em;
           text-transform: uppercase;
-          color: var(--primary);
-          background: #eff6ff;
-          border: 1px solid #bfdbfe;
+          color: #a5b4fc;
+          background: rgba(79, 70, 229, 0.16);
+          border: 1px solid rgba(129, 140, 248, 0.3);
           padding: 5px 12px;
           border-radius: 999px;
           margin-bottom: 12px;
@@ -121,27 +123,31 @@ app.get("/", (req, res) => {
           flex: 1;
           min-width: 0;
           padding: 12px 14px;
-          border: 1px solid #cbd5e1;
+          border: 1px solid var(--border);
           border-radius: 10px;
           font-size: 14px;
           color: var(--text);
-          background: #f8fafc;
+          background: var(--input-bg);
           transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+        }
+
+        input[type="text"]::placeholder {
+          color: #64748b;
         }
 
         input[type="text"]:focus {
           outline: none;
-          background: #ffffff;
-          border-color: var(--primary);
-          box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+          background: #0a0c12;
+          border-color: var(--border-focus);
+          box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.22);
         }
 
         .paste-btn {
           padding: 0 14px;
           border-radius: 10px;
-          border: 1px solid #cbd5e1;
-          background: #f1f5f9;
-          color: #334155;
+          border: 1px solid var(--border);
+          background: #171a24;
+          color: #e2e8f0;
           font-size: 13px;
           font-weight: 600;
           cursor: pointer;
@@ -150,8 +156,8 @@ app.get("/", (req, res) => {
         }
 
         .paste-btn:hover {
-          background: #e2e8f0;
-          border-color: #94a3b8;
+          background: #222634;
+          border-color: #383e52;
         }
 
         .grab-btn {
@@ -165,7 +171,7 @@ app.get("/", (req, res) => {
           font-weight: 700;
           cursor: pointer;
           transition: background 0.15s, transform 0.1s, opacity 0.15s;
-          box-shadow: 0 6px 16px rgba(37, 99, 235, 0.25);
+          box-shadow: 0 8px 20px rgba(79, 70, 229, 0.35);
         }
 
         .grab-btn:hover:not(:disabled) {
@@ -199,8 +205,8 @@ app.get("/", (req, res) => {
         .spinner {
           width: 16px;
           height: 16px;
-          border: 2px solid #cbd5e1;
-          border-top-color: var(--primary);
+          border: 2px solid #282d3d;
+          border-top-color: #818cf8;
           border-radius: 50%;
           animation: spin 0.75s linear infinite;
         }
@@ -218,7 +224,7 @@ app.get("/", (req, res) => {
           border-radius: 10px;
           font-weight: 700;
           font-size: 14px;
-          box-shadow: 0 6px 14px rgba(22, 163, 74, 0.22);
+          box-shadow: 0 6px 16px rgba(22, 163, 74, 0.3);
           transition: background 0.15s, transform 0.1s;
         }
 
