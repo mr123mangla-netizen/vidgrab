@@ -1,4 +1,5 @@
 
+
 const express = require("express");
 const youtubedl = require("youtube-dl-exec");
 const fs = require("fs");
@@ -9,22 +10,14 @@ const crypto = require("crypto");
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Deno runtime
-process.env.PATH =
-  path.join(__dirname, "node_modules", ".bin") +
-  path.delimiter +
-  process.env.PATH;
-
-const FFMPEG_PATH = require("ffmpeg-static");
+app.use(express.json({ limit: "10kb" }));
+app.use(express.static(path.join(__dirname, "public")));
 
 const DOWNLOAD_DIR = path.join(os.tmpdir(), "vidgrab-downloads");
 fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
 
-app.use(express.json({ limit: "10kb" }));
-app.use(express.static(path.join(__dirname, "public")));
-
 // ==========================================
-// ADSENSE CONFIGURATION
+// ADSENSE
 // ==========================================
 
 const ADSENSE_CLIENT = "ca-pub-6600474514823885";
@@ -66,18 +59,78 @@ function adUnit(slot) {
 // ==========================================
 
 const platforms = [
-  { name: "YouTube", key: "youtube", logo: "https://cdn.simpleicons.org/youtube/FF0033", description: "Videos and Shorts" },
-  { name: "Instagram", key: "instagram", logo: "https://cdn.simpleicons.org/instagram/E4405F", description: "Reels and videos" },
-  { name: "TikTok", key: "tiktok", logo: "https://cdn.simpleicons.org/tiktok/FFFFFF", description: "TikTok videos" },
-  { name: "Facebook", key: "facebook", logo: "https://cdn.simpleicons.org/facebook/1877F2", description: "Videos and reels" },
-  { name: "X", key: "x", logo: "https://cdn.simpleicons.org/x/FFFFFF", description: "Posts and videos" },
-  { name: "Vimeo", key: "vimeo", logo: "https://cdn.simpleicons.org/vimeo/1AB7EA", description: "Public videos" },
-  { name: "Dailymotion", key: "dailymotion", logo: "https://cdn.simpleicons.org/dailymotion/FFFFFF", description: "Public videos" },
-  { name: "Reddit", key: "reddit", logo: "https://cdn.simpleicons.org/reddit/FF4500", description: "Public videos" },
-  { name: "Twitch", key: "twitch", logo: "https://cdn.simpleicons.org/twitch/9146FF", description: "Public clips" },
-  { name: "Pinterest", key: "pinterest", logo: "https://cdn.simpleicons.org/pinterest/BD081C", description: "Video pins" },
-  { name: "SoundCloud", key: "soundcloud", logo: "https://cdn.simpleicons.org/soundcloud/FF5500", description: "Audio tracks" },
-  { name: "Other websites", key: "other", logo: "", description: "Supported public links" }
+  {
+    name: "YouTube",
+    key: "youtube",
+    logo: "https://cdn.simpleicons.org/youtube/FF0033",
+    description: "Videos and Shorts"
+  },
+  {
+    name: "Instagram",
+    key: "instagram",
+    logo: "https://cdn.simpleicons.org/instagram/E4405F",
+    description: "Reels and videos"
+  },
+  {
+    name: "TikTok",
+    key: "tiktok",
+    logo: "https://cdn.simpleicons.org/tiktok/FFFFFF",
+    description: "TikTok videos"
+  },
+  {
+    name: "Facebook",
+    key: "facebook",
+    logo: "https://cdn.simpleicons.org/facebook/1877F2",
+    description: "Videos and reels"
+  },
+  {
+    name: "X",
+    key: "x",
+    logo: "https://cdn.simpleicons.org/x/FFFFFF",
+    description: "Videos and posts"
+  },
+  {
+    name: "Vimeo",
+    key: "vimeo",
+    logo: "https://cdn.simpleicons.org/vimeo/1AB7EA",
+    description: "Public videos"
+  },
+  {
+    name: "Dailymotion",
+    key: "dailymotion",
+    logo: "https://cdn.simpleicons.org/dailymotion/FFFFFF",
+    description: "Public videos"
+  },
+  {
+    name: "Reddit",
+    key: "reddit",
+    logo: "https://cdn.simpleicons.org/reddit/FF4500",
+    description: "Public videos"
+  },
+  {
+    name: "Twitch",
+    key: "twitch",
+    logo: "https://cdn.simpleicons.org/twitch/9146FF",
+    description: "Public clips"
+  },
+  {
+    name: "Pinterest",
+    key: "pinterest",
+    logo: "https://cdn.simpleicons.org/pinterest/BD081C",
+    description: "Video pins"
+  },
+  {
+    name: "SoundCloud",
+    key: "soundcloud",
+    logo: "https://cdn.simpleicons.org/soundcloud/FF5500",
+    description: "Audio tracks"
+  },
+  {
+    name: "Other websites",
+    key: "other",
+    logo: "",
+    description: "Other supported links"
+  }
 ];
 
 // ==========================================
@@ -136,8 +189,7 @@ function validateUrl(value) {
 }
 
 // ==========================================
-// YT-DLP OPTIONS
-// FIXED: Removed invalid noCheckCertificates
+// YOUTUBE-DL OPTIONS
 // ==========================================
 
 function extractorOptions() {
@@ -153,7 +205,7 @@ function extractorOptions() {
 }
 
 // ==========================================
-// FILE SIZE FORMATTER
+// SIZE FORMATTER
 // ==========================================
 
 function formatSize(bytes) {
@@ -173,7 +225,7 @@ function formatSize(bytes) {
 }
 
 // ==========================================
-// AVAILABLE VIDEO FORMATS
+// VIDEO QUALITY OPTIONS
 // ==========================================
 
 function getAvailableFormats(info) {
@@ -217,9 +269,7 @@ function getAvailableFormats(info) {
       const aMp4 = a.ext === "mp4" ? 1 : 0;
       const bMp4 = b.ext === "mp4" ? 1 : 0;
 
-      if (aMp4 !== bMp4) {
-        return bMp4 - aMp4;
-      }
+      if (aMp4 !== bMp4) return bMp4 - aMp4;
 
       return (b.tbr || 0) - (a.tbr || 0);
     });
@@ -249,19 +299,15 @@ function getAvailableFormats(info) {
     results.push({
       formatId: selected.format_id,
       height,
-      label: height >= 2160
-        ? "4K (2160p)"
-        : height >= 1440
-          ? "2K (1440p)"
-          : height >= 1080
-            ? "Full HD (1080p)"
-            : height >= 720
-              ? "HD (720p)"
-              : height + "p",
+      label:
+        height >= 2160 ? "4K (2160p)" :
+        height >= 1440 ? "2K (1440p)" :
+        height >= 1080 ? "Full HD (1080p)" :
+        height >= 720 ? "HD (720p)" :
+        height + "p",
       size: totalSize ? formatSize(totalSize) : "Size unavailable",
-      sizeBytes: totalSize || null,
-      extension: selected.ext || "video",
-      hasAudio
+      hasAudio,
+      audioOnly: false
     });
   }
 
@@ -278,8 +324,6 @@ function getAvailableFormats(info) {
       height: 0,
       label: "Audio only",
       size: audioSize ? formatSize(audioSize) : "Size unavailable",
-      sizeBytes: audioSize,
-      extension: bestAudio.ext || "audio",
       hasAudio: true,
       audioOnly: true
     });
@@ -289,12 +333,18 @@ function getAvailableFormats(info) {
 }
 
 // ==========================================
-// WEBSITE STYLES
+// ANIMATED WEBSITE DESIGN
 // ==========================================
 
 function baseStyles() {
   return `
-    * { box-sizing: border-box; }
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
 
     body {
       margin: 0;
@@ -303,12 +353,15 @@ function baseStyles() {
       color: #f8fafc;
       font-family: Inter, Arial, sans-serif;
       background:
-        radial-gradient(ellipse at 50% 0%, rgba(50,70,210,.24), transparent 48%),
-        radial-gradient(ellipse at 0% 55%, rgba(190,20,255,.13), transparent 38%),
-        radial-gradient(ellipse at 100% 65%, rgba(0,220,255,.13), transparent 38%),
-        #07080d;
+        radial-gradient(ellipse at 50% 0%, rgba(50,70,210,.25), transparent 48%),
+        radial-gradient(ellipse at 0% 55%, rgba(190,20,255,.18), transparent 38%),
+        radial-gradient(ellipse at 100% 65%, rgba(0,220,255,.16), transparent 38%),
+        linear-gradient(135deg,#050510,#0b0b1b,#07080d);
+      background-size: 200% 200%;
+      animation: backgroundMove 16s ease infinite;
       position: relative;
       isolation: isolate;
+      overflow-x: hidden;
     }
 
     body::before {
@@ -321,10 +374,72 @@ function baseStyles() {
       background-repeat: no-repeat;
       background-position: center 48%;
       background-size: min(72vw,680px) auto;
-      opacity: .09;
+      opacity: .075;
+      animation: logoGlow 7s ease-in-out infinite alternate;
     }
 
-    .page-wrap { max-width: 1040px; margin: auto; }
+    body::after {
+      content: "";
+      position: fixed;
+      inset: -30%;
+      z-index: -1;
+      pointer-events: none;
+      background:
+        radial-gradient(circle at 20% 30%,rgba(185,0,255,.20),transparent 20%),
+        radial-gradient(circle at 80% 40%,rgba(0,190,255,.18),transparent 22%),
+        radial-gradient(circle at 50% 85%,rgba(70,30,255,.15),transparent 23%);
+      filter: blur(45px);
+      animation: floatingLights 18s ease-in-out infinite alternate;
+    }
+
+    @keyframes backgroundMove {
+      0% { background-position: 0% 50%; }
+      50% { background-position: 100% 50%; }
+      100% { background-position: 0% 50%; }
+    }
+
+    @keyframes floatingLights {
+      0% { transform: translate(-3%,-2%) rotate(0deg); }
+      50% { transform: translate(3%,3%) rotate(8deg); }
+      100% { transform: translate(-2%,4%) rotate(-8deg); }
+    }
+
+    @keyframes logoGlow {
+      from { opacity: .04; transform: scale(.96); }
+      to { opacity: .10; transform: scale(1.04); }
+    }
+
+    @keyframes fadeUp {
+      from {
+        opacity: 0;
+        transform: translateY(22px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    @keyframes neonPulse {
+      0%,100% {
+        box-shadow: 0 0 12px rgba(105,85,255,.15);
+      }
+      50% {
+        box-shadow: 0 0 28px rgba(105,85,255,.35),
+                    0 0 45px rgba(0,210,255,.12);
+      }
+    }
+
+    @keyframes gradientText {
+      0% { background-position: 0% 50%; }
+      100% { background-position: 200% 50%; }
+    }
+
+    .page-wrap {
+      max-width: 1040px;
+      margin: auto;
+      animation: fadeUp .8s ease both;
+    }
 
     .topbar {
       display: flex;
@@ -344,41 +459,63 @@ function baseStyles() {
       text-decoration: none;
     }
 
-    .brand span { color: #8278ff; }
+    .brand span {
+      background: linear-gradient(90deg,#a78bfa,#38bdf8,#d946ef);
+      background-size: 200% auto;
+      color: transparent;
+      -webkit-background-clip: text;
+      background-clip: text;
+      animation: gradientText 5s linear infinite;
+    }
 
     .brand-logo {
       width: 40px;
       height: 40px;
       object-fit: contain;
+      filter: drop-shadow(0 0 9px rgba(130,90,255,.5));
+      transition: transform .3s ease;
+    }
+
+    .brand:hover .brand-logo {
+      transform: rotate(-10deg) scale(1.12);
     }
 
     .top-link {
       padding: 9px 14px;
-      border: 1px solid #252b3b;
+      border: 1px solid #34304e;
       border-radius: 30px;
       text-decoration: none;
       color: #cbd5e1;
       font-size: 13px;
-      background: #10131c;
+      background: rgba(20,20,40,.75);
+      transition: .3s;
+    }
+
+    .top-link:hover {
+      border-color: #8b5cf6;
+      color: white;
+      box-shadow: 0 0 18px rgba(139,92,246,.35);
     }
 
     .hero {
       text-align: center;
       max-width: 720px;
       margin: 0 auto 35px;
+      animation: fadeUp .9s ease both;
     }
 
     .eyebrow {
       display: inline-block;
-      color: #b9b4ff;
+      color: #c4b5fd;
       background: rgba(98,87,245,.13);
-      border: 1px solid rgba(129,120,255,.3);
+      border: 1px solid rgba(129,120,255,.4);
       border-radius: 30px;
       padding: 8px 14px;
       font-size: 11px;
       font-weight: 800;
       letter-spacing: 1px;
       margin-bottom: 16px;
+      animation: neonPulse 4s infinite;
     }
 
     h1 {
@@ -389,14 +526,18 @@ function baseStyles() {
     }
 
     .gradient {
-      background: linear-gradient(90deg,#a5a0ff,#65d6ff);
+      background: linear-gradient(
+        90deg,#a78bfa,#38bdf8,#e879f9,#a78bfa
+      );
+      background-size: 300% auto;
       -webkit-background-clip: text;
       background-clip: text;
       color: transparent;
+      animation: gradientText 6s linear infinite;
     }
 
     .subtitle {
-      color: #94a3b8;
+      color: #a1a1b8;
       font-size: 15px;
       line-height: 1.7;
     }
@@ -415,17 +556,42 @@ function baseStyles() {
       justify-content: center;
       gap: 10px;
       padding: 18px;
-      border: 1px solid #252b3b;
+      border: 1px solid rgba(110,100,170,.25);
       border-radius: 17px;
-      background: rgba(17,21,33,.94);
+      background: linear-gradient(
+        145deg,rgba(25,25,48,.88),rgba(12,15,28,.92)
+      );
+      backdrop-filter: blur(12px);
       text-decoration: none;
-      transition: .2s;
+      position: relative;
+      overflow: hidden;
+      transition: transform .35s ease,
+                  border-color .35s ease,
+                  box-shadow .35s ease;
+      animation: fadeUp .7s ease both;
+    }
+
+    .platform-card::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        115deg,transparent 25%,rgba(255,255,255,.08) 50%,transparent 75%
+      );
+      transform: translateX(-100%);
+      transition: transform .65s ease;
+    }
+
+    .platform-card:hover::before {
+      transform: translateX(100%);
     }
 
     .platform-card:hover {
-      transform: translateY(-5px);
-      border-color: #7168ff;
-      box-shadow: 0 0 22px rgba(98,87,245,.25);
+      transform: translateY(-8px) scale(1.025);
+      border-color: rgba(120,100,255,.8);
+      box-shadow:
+        0 12px 35px rgba(0,0,0,.3),
+        0 0 20px rgba(125,80,255,.25);
     }
 
     .logo-wrap {
@@ -435,6 +601,13 @@ function baseStyles() {
       place-items: center;
       border-radius: 17px;
       background: rgba(255,255,255,.07);
+      border: 1px solid rgba(255,255,255,.08);
+      transition: transform .35s ease;
+    }
+
+    .platform-card:hover .logo-wrap {
+      transform: scale(1.13) rotate(5deg);
+      box-shadow: 0 0 20px rgba(0,200,255,.18);
     }
 
     .logo-wrap img {
@@ -443,18 +616,30 @@ function baseStyles() {
       object-fit: contain;
     }
 
-    .platform-name { font-weight: 750; font-size: 14px; }
-    .platform-desc { color: #94a3b8; font-size: 11px; }
+    .platform-name {
+      font-weight: 750;
+      font-size: 14px;
+      color: white;
+    }
+
+    .platform-desc {
+      color: #94a3b8;
+      font-size: 11px;
+    }
 
     .downloader {
       max-width: 540px;
       margin: auto;
       padding: 34px 30px;
-      border: 1px solid #252b3b;
+      border: 1px solid rgba(120,105,190,.35);
       border-radius: 20px;
-      background: rgba(16,19,28,.97);
-      box-shadow: 0 22px 60px rgba(0,0,0,.38);
+      background: rgba(16,19,35,.90);
+      backdrop-filter: blur(18px);
+      box-shadow:
+        0 22px 60px rgba(0,0,0,.38),
+        0 0 30px rgba(80,60,180,.12);
       text-align: center;
+      animation: fadeUp .8s ease both;
     }
 
     .selected-platform {
@@ -465,13 +650,16 @@ function baseStyles() {
       margin-bottom: 18px;
       border-radius: 30px;
       background: #151927;
-      border: 1px solid #252b3b;
+      border: 1px solid #38335b;
       color: #dbeafe;
       font-size: 12px;
       font-weight: 700;
     }
 
-    .selected-platform img { width: 19px; height: 19px; }
+    .selected-platform img {
+      width: 19px;
+      height: 19px;
+    }
 
     .input-row {
       display: flex;
@@ -483,25 +671,38 @@ function baseStyles() {
       flex: 1;
       min-width: 0;
       padding: 14px;
-      border: 1px solid #252b3b;
+      border: 1px solid #34334e;
       border-radius: 11px;
-      background: #090c13;
+      background: rgba(5,8,18,.85);
       color: white;
       outline: none;
       font-size: 14px;
+      transition: border-color .3s, box-shadow .3s;
     }
 
-    input:focus { border-color: #7168ff; }
+    input:focus {
+      border-color: #8170ff;
+      box-shadow: 0 0 18px rgba(129,112,255,.2);
+    }
 
-    button { cursor: pointer; font: inherit; }
+    button {
+      cursor: pointer;
+      font: inherit;
+      transition: .25s ease;
+    }
 
     .paste-btn {
       padding: 0 15px;
-      border: 1px solid #252b3b;
+      border: 1px solid #34334e;
       border-radius: 11px;
       background: #202538;
       color: white;
       font-weight: 700;
+    }
+
+    .paste-btn:hover {
+      background: #34305a;
+      border-color: #8170ff;
     }
 
     .primary-btn {
@@ -510,15 +711,27 @@ function baseStyles() {
       padding: 15px;
       border: none;
       border-radius: 11px;
-      background: #6257f5;
+      background: linear-gradient(100deg,#6257f5,#8355f6,#436dff);
+      background-size: 200% auto;
       color: white;
       font-size: 15px;
       font-weight: 800;
-      box-shadow: 0 8px 22px rgba(98,87,245,.25);
+      box-shadow: 0 8px 25px rgba(98,87,245,.25);
+      transition: .3s;
     }
 
-    .primary-btn:hover { background: #5146df; }
-    button:disabled { opacity: .55; cursor: wait; }
+    .primary-btn:hover {
+      background-position: right center;
+      transform: translateY(-2px);
+      box-shadow:
+        0 10px 30px rgba(98,87,245,.4),
+        0 0 20px rgba(0,180,255,.18);
+    }
+
+    button:disabled {
+      opacity: .55;
+      cursor: wait;
+    }
 
     .quality-section {
       display: none;
@@ -539,21 +752,23 @@ function baseStyles() {
       gap: 10px;
       padding: 13px;
       margin-bottom: 9px;
-      border: 1px solid #252b3b;
+      border: 1px solid #34334e;
       border-radius: 11px;
-      background: #111522;
+      background: rgba(17,21,34,.9);
       cursor: pointer;
-      transition: .2s;
+      transition: .25s;
     }
 
     .quality-option:hover {
-      border-color: #7168ff;
+      border-color: #8170ff;
       background: #191e31;
+      transform: translateX(3px);
     }
 
     .quality-option.active {
-      border-color: #7168ff;
-      background: rgba(98,87,245,.14);
+      border-color: #8170ff;
+      background: rgba(98,87,245,.16);
+      box-shadow: inset 0 0 15px rgba(98,87,245,.08);
     }
 
     .quality-left {
@@ -566,10 +781,13 @@ function baseStyles() {
       flex: none;
       width: 17px;
       height: 17px;
-      accent-color: #7168ff;
+      accent-color: #8170ff;
     }
 
-    .quality-name { font-size: 13px; font-weight: 750; }
+    .quality-name {
+      font-size: 13px;
+      font-weight: 750;
+    }
 
     .quality-size {
       color: #94a3b8;
@@ -581,14 +799,16 @@ function baseStyles() {
       display: none;
       padding: 13px;
       margin-top: 18px;
-      border: 1px solid #252b3b;
+      border: 1px solid #34334e;
       border-radius: 11px;
-      background: #111522;
+      background: rgba(17,21,34,.9);
       text-align: left;
       overflow-wrap: anywhere;
     }
 
-    .video-info strong { font-size: 13px; }
+    .video-info strong {
+      font-size: 13px;
+    }
 
     .video-info small {
       display: block;
@@ -607,7 +827,7 @@ function baseStyles() {
     .success { color: #86efac; }
 
     .helper-note {
-      border-top: 1px solid #252b3b;
+      border-top: 1px solid #34334e;
       margin-top: 23px;
       padding-top: 16px;
       color: #94a3b8;
@@ -621,6 +841,11 @@ function baseStyles() {
       color: #b9b4ff;
       font-size: 13px;
       text-decoration: none;
+      transition: color .2s;
+    }
+
+    .back-link:hover {
+      color: #38bdf8;
     }
 
     .ad-container {
@@ -644,7 +869,9 @@ function baseStyles() {
     }
 
     @media(max-width:480px) {
-      body { padding: 15px 12px 30px; }
+      body {
+        padding: 15px 12px 30px;
+      }
 
       body::before {
         background-size: 95vw auto;
@@ -656,31 +883,50 @@ function baseStyles() {
         gap: 10px;
       }
 
-      .downloader { padding: 25px 17px; }
+      .downloader {
+        padding: 25px 17px;
+      }
 
-      .input-row { flex-direction: column; }
+      .input-row {
+        flex-direction: column;
+      }
 
-      .paste-btn { padding: 12px; }
+      .paste-btn {
+        padding: 12px;
+      }
+    }
+
+    @media(prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: .01ms !important;
+        animation-iteration-count: 1 !important;
+        scroll-behavior: auto !important;
+        transition-duration: .01ms !important;
+      }
     }
   `;
 }
 
 // ==========================================
-// HOMEPAGE
+// MAIN HOMEPAGE
 // ==========================================
 
 app.get("/", (req, res) => {
+
   const cards = platforms.map(p => `
     <a class="platform-card"
        href="/download?platform=${encodeURIComponent(p.key)}">
+
       <span class="logo-wrap">
         ${p.logo
           ? `<img src="${p.logo}" alt="${p.name}" loading="lazy">`
           : `<span style="font-size:25px">↗</span>`
         }
       </span>
+
       <span class="platform-name">${p.name}</span>
       <span class="platform-desc">${p.description}</span>
+
     </a>
   `).join("");
 
@@ -693,6 +939,7 @@ app.get("/", (req, res) => {
   ${adsScript()}
   <style>${baseStyles()}</style>
 </head>
+
 <body>
 <div class="page-wrap">
 
@@ -701,6 +948,7 @@ app.get("/", (req, res) => {
       <img class="brand-logo" src="/vidgrab-logo.webp" alt="">
       <span>VidGrab</span>
     </a>
+
     <a class="top-link" href="/download?platform=other">
       Open downloader ↗
     </a>
@@ -710,24 +958,35 @@ app.get("/", (req, res) => {
 
   <main>
     <section class="hero">
-      <div class="eyebrow">ONE PLACE FOR YOUR MEDIA LINKS</div>
+
+      <div class="eyebrow">
+        ONE PLACE FOR YOUR MEDIA LINKS
+      </div>
+
       <h1>
         What do you want to
         <span class="gradient">download?</span>
       </h1>
+
       <p class="subtitle">
         Select your platform, paste a public video link,
         choose your preferred quality and download.
       </p>
+
     </section>
 
     <h3>Select a platform</h3>
-    <section class="platform-grid">${cards}</section>
 
-    <p class="subtitle" style="text-align:center;margin-top:25px;font-size:12px">
+    <section class="platform-grid">
+      ${cards}
+    </section>
+
+    <p class="subtitle"
+       style="text-align:center;margin-top:25px;font-size:12px">
       Only download media you own or have permission to save.
       Availability depends on the source website.
     </p>
+
   </main>
 
   ${adUnit(MAIN_AD_SLOT)}
@@ -735,6 +994,7 @@ app.get("/", (req, res) => {
   <footer class="footer">
     © ${new Date().getFullYear()} VidGrab
   </footer>
+
 </div>
 </body>
 </html>`);
@@ -745,6 +1005,7 @@ app.get("/", (req, res) => {
 // ==========================================
 
 app.get("/download", (req, res) => {
+
   const key = String(req.query.platform || "other").toLowerCase();
 
   const selected =
@@ -760,6 +1021,7 @@ app.get("/download", (req, res) => {
   ${adsScript()}
   <style>${baseStyles()}</style>
 </head>
+
 <body>
 <div class="page-wrap">
 
@@ -768,12 +1030,14 @@ app.get("/download", (req, res) => {
       <img class="brand-logo" src="/vidgrab-logo.webp" alt="">
       <span>VidGrab</span>
     </a>
+
     <a class="top-link" href="/">← All platforms</a>
   </header>
 
   ${adUnit(TOP_AD_SLOT)}
 
   <main class="downloader">
+
     <div class="selected-platform">
       ${selected.logo ? `<img src="${selected.logo}" alt="">` : ""}
       ${selected.name.toUpperCase()} DOWNLOADER
@@ -789,9 +1053,18 @@ app.get("/download", (req, res) => {
     </p>
 
     <div class="input-row">
-      <input type="text" id="urlInput"
-        placeholder="Paste video link here..." autocomplete="off">
-      <button class="paste-btn" id="pasteBtn">Paste</button>
+
+      <input
+        type="text"
+        id="urlInput"
+        placeholder="Paste video link here..."
+        autocomplete="off"
+      >
+
+      <button class="paste-btn" id="pasteBtn">
+        Paste
+      </button>
+
     </div>
 
     <button class="primary-btn" id="analyzeBtn">
@@ -806,11 +1079,17 @@ app.get("/download", (req, res) => {
     </div>
 
     <section class="quality-section" id="qualitySection">
-      <div class="quality-heading">Select video quality</div>
+
+      <div class="quality-heading">
+        Select video quality
+      </div>
+
       <div id="qualityList"></div>
+
       <button class="primary-btn" id="downloadBtn">
         Download Selected Quality
       </button>
+
     </section>
 
     <div class="helper-note">
@@ -819,7 +1098,10 @@ app.get("/download", (req, res) => {
       have permission to save.
     </div>
 
-    <a class="back-link" href="/">← Choose another platform</a>
+    <a class="back-link" href="/">
+      ← Choose another platform
+    </a>
+
   </main>
 
   ${adUnit(MAIN_AD_SLOT)}
@@ -827,9 +1109,11 @@ app.get("/download", (req, res) => {
   <footer class="footer">
     VidGrab · Fast & Simple Media Link Extractor
   </footer>
+
 </div>
 
 <script>
+
 const input = document.getElementById("urlInput");
 const analyzeBtn = document.getElementById("analyzeBtn");
 const downloadBtn = document.getElementById("downloadBtn");
@@ -856,6 +1140,7 @@ document.getElementById("pasteBtn").addEventListener("click", async () => {
 });
 
 analyzeBtn.addEventListener("click", async () => {
+
   const url = input.value.trim();
 
   if (!url) {
@@ -876,9 +1161,12 @@ analyzeBtn.addEventListener("click", async () => {
   showStatus("Analyzing video and retrieving available formats...");
 
   try {
+
     const response = await fetch("/api/info", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json"
+      },
       body: JSON.stringify({ url })
     });
 
@@ -907,6 +1195,7 @@ analyzeBtn.addEventListener("click", async () => {
     qualityList.replaceChildren();
 
     availableFormats.forEach((format, index) => {
+
       const label = document.createElement("label");
       label.className = "quality-option";
 
@@ -931,12 +1220,14 @@ analyzeBtn.addEventListener("click", async () => {
       label.append(left, size);
 
       radio.addEventListener("change", () => {
+
         selectedFormat = format;
 
         document.querySelectorAll(".quality-option")
           .forEach(el => el.classList.remove("active"));
 
         label.classList.add("active");
+
       });
 
       if (index === 0) {
@@ -945,6 +1236,7 @@ analyzeBtn.addEventListener("click", async () => {
       }
 
       qualityList.appendChild(label);
+
     });
 
     qualitySection.style.display = "block";
@@ -955,14 +1247,20 @@ analyzeBtn.addEventListener("click", async () => {
     );
 
   } catch (error) {
+
     showStatus(error.message, "error");
+
   } finally {
+
     analyzeBtn.disabled = false;
     analyzeBtn.textContent = "Analyze Video";
+
   }
+
 });
 
 downloadBtn.addEventListener("click", async () => {
+
   if (!selectedFormat || !currentUrl) {
     showStatus("Please analyze a video and select a quality.", "error");
     return;
@@ -974,9 +1272,12 @@ downloadBtn.addEventListener("click", async () => {
   showStatus("Processing your selected video quality...");
 
   try {
+
     const response = await fetch("/api/download", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json"
+      },
       body: JSON.stringify({
         url: currentUrl,
         formatId: selectedFormat.formatId
@@ -993,9 +1294,12 @@ downloadBtn.addEventListener("click", async () => {
     const link = document.createElement("a");
 
     link.href = objectUrl;
+
     link.download =
       "VidGrab-" +
-      (selectedFormat.audioOnly ? "Audio" : selectedFormat.height + "p") +
+      (selectedFormat.audioOnly
+        ? "Audio"
+        : selectedFormat.height + "p") +
       "." +
       (selectedFormat.audioOnly ? "mp3" : "mp4");
 
@@ -1008,13 +1312,20 @@ downloadBtn.addEventListener("click", async () => {
     showStatus("Your file is ready!", "success");
 
   } catch (error) {
+
     showStatus(error.message, "error");
+
   } finally {
+
     downloadBtn.disabled = false;
     downloadBtn.textContent = "Download Selected Quality";
+
   }
+
 });
+
 </script>
+
 </body>
 </html>`);
 });
@@ -1024,6 +1335,7 @@ downloadBtn.addEventListener("click", async () => {
 // ==========================================
 
 app.post("/api/info", async (req, res) => {
+
   const { url } = req.body || {};
 
   if (!url || !validateUrl(url)) {
@@ -1033,6 +1345,7 @@ app.post("/api/info", async (req, res) => {
   }
 
   try {
+
     const info = await youtubedl(
       url,
       extractorOptions(),
@@ -1054,15 +1367,18 @@ app.post("/api/info", async (req, res) => {
     });
 
   } catch (error) {
+
     console.error(
       "Video analysis error:",
       error.stderr || error.message
     );
 
     return res.status(500).json({
-      error: "Video analysis failed. Check that the video is public and accessible. The server logs contain the technical error."
+      error: "Video analysis failed. Check that the video is public and accessible. Check Render logs for the technical error."
     });
+
   }
+
 });
 
 // ==========================================
@@ -1070,6 +1386,7 @@ app.post("/api/info", async (req, res) => {
 // ==========================================
 
 app.post("/api/download", async (req, res) => {
+
   const { url, formatId } = req.body || {};
 
   if (!url || !validateUrl(url)) {
@@ -1087,6 +1404,7 @@ app.post("/api/download", async (req, res) => {
   const token = crypto.randomBytes(12).toString("hex");
 
   try {
+
     const info = await youtubedl(
       url,
       extractorOptions(),
@@ -1103,7 +1421,7 @@ app.post("/api/download", async (req, res) => {
 
     if (!selected) {
       return res.status(400).json({
-        error: "The selected quality is no longer available. Analyze the video again."
+        error: "The selected quality is no longer available. Analyze again."
       });
     }
 
@@ -1132,7 +1450,6 @@ app.post("/api/download", async (req, res) => {
       restrictFilenames: true,
       format: formatSelector,
       output: outputTemplate,
-      ffmpegLocation: FFMPEG_PATH,
       mergeOutputFormat: "mp4",
       jsRuntimes: "deno",
       remoteComponents: ["ejs:npm"],
@@ -1158,18 +1475,20 @@ app.post("/api/download", async (req, res) => {
     );
 
     if (!filename) {
-      throw new Error("The processed file could not be found.");
+      throw new Error("Processed file could not be found.");
     }
 
     const filePath = path.join(DOWNLOAD_DIR, filename);
     const stat = await fs.promises.stat(filePath);
 
     if (stat.size > 500 * 1024 * 1024) {
+
       await fs.promises.unlink(filePath);
 
       return res.status(413).json({
         error: "This file is larger than the 500 MB download limit."
       });
+
     }
 
     const extension = path.extname(filename).toLowerCase();
@@ -1178,6 +1497,7 @@ app.post("/api/download", async (req, res) => {
       filePath,
       "VidGrab-" + token + extension,
       async error => {
+
         try {
           await fs.promises.unlink(filePath);
         } catch {}
@@ -1185,10 +1505,12 @@ app.post("/api/download", async (req, res) => {
         if (error) {
           console.error("File delivery error:", error.message);
         }
+
       }
     );
 
   } catch (error) {
+
     console.error(
       "Download error:",
       error.stderr || error.message
@@ -1197,7 +1519,9 @@ app.post("/api/download", async (req, res) => {
     return res.status(500).json({
       error: "Download failed. The selected format may be unavailable, or the source website may have restricted access."
     });
+
   }
+
 });
 
 // ==========================================
