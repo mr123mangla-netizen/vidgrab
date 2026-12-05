@@ -9,7 +9,7 @@ const crypto = require("crypto");
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Make the Deno runtime available to yt-dlp.
+// Deno runtime
 process.env.PATH =
   path.join(__dirname, "node_modules", ".bin") +
   path.delimiter +
@@ -18,14 +18,13 @@ process.env.PATH =
 const FFMPEG_PATH = require("ffmpeg-static");
 
 const DOWNLOAD_DIR = path.join(os.tmpdir(), "vidgrab-downloads");
-
 fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
 
 app.use(express.json({ limit: "10kb" }));
 app.use(express.static(path.join(__dirname, "public")));
 
 // ==========================================
-// ADSENSE
+// ADSENSE CONFIGURATION
 // ==========================================
 
 const ADSENSE_CLIENT = "ca-pub-6600474514823885";
@@ -63,7 +62,7 @@ function adUnit(slot) {
 }
 
 // ==========================================
-// PLATFORMS
+// SUPPORTED PLATFORMS
 // ==========================================
 
 const platforms = [
@@ -82,7 +81,7 @@ const platforms = [
 ];
 
 // ==========================================
-// ALLOWED PUBLIC VIDEO DOMAINS
+// URL VALIDATION
 // ==========================================
 
 const allowedDomains = [
@@ -128,12 +127,9 @@ function validateUrl(value) {
       return false;
     }
 
-    return allowedDomains.some(
-      domain =>
-        hostname === domain ||
-        hostname.endsWith("." + domain)
+    return allowedDomains.some(domain =>
+      hostname === domain || hostname.endsWith("." + domain)
     );
-
   } catch {
     return false;
   }
@@ -141,6 +137,7 @@ function validateUrl(value) {
 
 // ==========================================
 // YT-DLP OPTIONS
+// FIXED: Removed invalid noCheckCertificates
 // ==========================================
 
 function extractorOptions() {
@@ -148,12 +145,8 @@ function extractorOptions() {
     dumpSingleJson: true,
     noPlaylist: true,
     noWarnings: true,
-    noCheckCertificates: false,
-
-    // Enable YouTube JavaScript challenge support.
     jsRuntimes: "deno",
     remoteComponents: ["ejs:npm"],
-
     socketTimeout: 30,
     retries: 2
   };
@@ -180,7 +173,7 @@ function formatSize(bytes) {
 }
 
 // ==========================================
-// GET ACTUAL VIDEO FORMATS
+// AVAILABLE VIDEO FORMATS
 // ==========================================
 
 function getAvailableFormats(info) {
@@ -194,9 +187,11 @@ function getAvailableFormats(info) {
     (!format.vcodec || format.vcodec === "none")
   );
 
-  const bestAudio = audioFormats.sort(
+  audioFormats.sort(
     (a, b) => (b.abr || b.tbr || 0) - (a.abr || a.tbr || 0)
-  )[0];
+  );
+
+  const bestAudio = audioFormats[0];
 
   const videos = formats.filter(format =>
     format.vcodec &&
@@ -208,13 +203,11 @@ function getAvailableFormats(info) {
   const groups = new Map();
 
   for (const format of videos) {
-    const height = format.height;
-
-    if (!groups.has(height)) {
-      groups.set(height, []);
+    if (!groups.has(format.height)) {
+      groups.set(format.height, []);
     }
 
-    groups.get(height).push(format);
+    groups.get(format.height).push(format);
   }
 
   const results = [];
@@ -265,22 +258,15 @@ function getAvailableFormats(info) {
             : height >= 720
               ? "HD (720p)"
               : height + "p",
-
-      size: totalSize
-        ? formatSize(totalSize)
-        : "Size unavailable",
-
+      size: totalSize ? formatSize(totalSize) : "Size unavailable",
       sizeBytes: totalSize || null,
-
       extension: selected.ext || "video",
-
       hasAudio
     });
   }
 
   results.sort((a, b) => b.height - a.height);
 
-  // Audio-only option
   if (bestAudio) {
     const audioSize =
       bestAudio.filesize ||
@@ -291,9 +277,7 @@ function getAvailableFormats(info) {
       formatId: bestAudio.format_id,
       height: 0,
       label: "Audio only",
-      size: audioSize
-        ? formatSize(audioSize)
-        : "Size unavailable",
+      size: audioSize ? formatSize(audioSize) : "Size unavailable",
       sizeBytes: audioSize,
       extension: bestAudio.ext || "audio",
       hasAudio: true,
@@ -305,14 +289,12 @@ function getAvailableFormats(info) {
 }
 
 // ==========================================
-// BASE WEBSITE STYLES
+// WEBSITE STYLES
 // ==========================================
 
 function baseStyles() {
   return `
-    * {
-      box-sizing: border-box;
-    }
+    * { box-sizing: border-box; }
 
     body {
       margin: 0;
@@ -321,12 +303,9 @@ function baseStyles() {
       color: #f8fafc;
       font-family: Inter, Arial, sans-serif;
       background:
-        radial-gradient(ellipse at 50% 0%,
-          rgba(50,70,210,.24), transparent 48%),
-        radial-gradient(ellipse at 0% 55%,
-          rgba(190,20,255,.13), transparent 38%),
-        radial-gradient(ellipse at 100% 65%,
-          rgba(0,220,255,.13), transparent 38%),
+        radial-gradient(ellipse at 50% 0%, rgba(50,70,210,.24), transparent 48%),
+        radial-gradient(ellipse at 0% 55%, rgba(190,20,255,.13), transparent 38%),
+        radial-gradient(ellipse at 100% 65%, rgba(0,220,255,.13), transparent 38%),
         #07080d;
       position: relative;
       isolation: isolate;
@@ -345,10 +324,7 @@ function baseStyles() {
       opacity: .09;
     }
 
-    .page-wrap {
-      max-width: 1040px;
-      margin: auto;
-    }
+    .page-wrap { max-width: 1040px; margin: auto; }
 
     .topbar {
       display: flex;
@@ -368,9 +344,7 @@ function baseStyles() {
       text-decoration: none;
     }
 
-    .brand span {
-      color: #8278ff;
-    }
+    .brand span { color: #8278ff; }
 
     .brand-logo {
       width: 40px;
@@ -469,15 +443,8 @@ function baseStyles() {
       object-fit: contain;
     }
 
-    .platform-name {
-      font-weight: 750;
-      font-size: 14px;
-    }
-
-    .platform-desc {
-      color: #94a3b8;
-      font-size: 11px;
-    }
+    .platform-name { font-weight: 750; font-size: 14px; }
+    .platform-desc { color: #94a3b8; font-size: 11px; }
 
     .downloader {
       max-width: 540px;
@@ -504,10 +471,7 @@ function baseStyles() {
       font-weight: 700;
     }
 
-    .selected-platform img {
-      width: 19px;
-      height: 19px;
-    }
+    .selected-platform img { width: 19px; height: 19px; }
 
     .input-row {
       display: flex;
@@ -527,14 +491,9 @@ function baseStyles() {
       font-size: 14px;
     }
 
-    input:focus {
-      border-color: #7168ff;
-    }
+    input:focus { border-color: #7168ff; }
 
-    button {
-      cursor: pointer;
-      font: inherit;
-    }
+    button { cursor: pointer; font: inherit; }
 
     .paste-btn {
       padding: 0 15px;
@@ -558,14 +517,8 @@ function baseStyles() {
       box-shadow: 0 8px 22px rgba(98,87,245,.25);
     }
 
-    .primary-btn:hover {
-      background: #5146df;
-    }
-
-    button:disabled {
-      opacity: .55;
-      cursor: wait;
-    }
+    .primary-btn:hover { background: #5146df; }
+    button:disabled { opacity: .55; cursor: wait; }
 
     .quality-section {
       display: none;
@@ -616,10 +569,7 @@ function baseStyles() {
       accent-color: #7168ff;
     }
 
-    .quality-name {
-      font-size: 13px;
-      font-weight: 750;
-    }
+    .quality-name { font-size: 13px; font-weight: 750; }
 
     .quality-size {
       color: #94a3b8;
@@ -638,9 +588,7 @@ function baseStyles() {
       overflow-wrap: anywhere;
     }
 
-    .video-info strong {
-      font-size: 13px;
-    }
+    .video-info strong { font-size: 13px; }
 
     .video-info small {
       display: block;
@@ -655,13 +603,8 @@ function baseStyles() {
       overflow-wrap: anywhere;
     }
 
-    .error {
-      color: #fca5a5;
-    }
-
-    .success {
-      color: #86efac;
-    }
+    .error { color: #fca5a5; }
+    .success { color: #86efac; }
 
     .helper-note {
       border-top: 1px solid #252b3b;
@@ -701,9 +644,7 @@ function baseStyles() {
     }
 
     @media(max-width:480px) {
-      body {
-        padding: 15px 12px 30px;
-      }
+      body { padding: 15px 12px 30px; }
 
       body::before {
         background-size: 95vw auto;
@@ -715,17 +656,11 @@ function baseStyles() {
         gap: 10px;
       }
 
-      .downloader {
-        padding: 25px 17px;
-      }
+      .downloader { padding: 25px 17px; }
 
-      .input-row {
-        flex-direction: column;
-      }
+      .input-row { flex-direction: column; }
 
-      .paste-btn {
-        padding: 12px;
-      }
+      .paste-btn { padding: 12px; }
     }
   `;
 }
@@ -738,17 +673,14 @@ app.get("/", (req, res) => {
   const cards = platforms.map(p => `
     <a class="platform-card"
        href="/download?platform=${encodeURIComponent(p.key)}">
-
       <span class="logo-wrap">
         ${p.logo
           ? `<img src="${p.logo}" alt="${p.name}" loading="lazy">`
           : `<span style="font-size:25px">↗</span>`
         }
       </span>
-
       <span class="platform-name">${p.name}</span>
       <span class="platform-desc">${p.description}</span>
-
     </a>
   `).join("");
 
@@ -761,7 +693,6 @@ app.get("/", (req, res) => {
   ${adsScript()}
   <style>${baseStyles()}</style>
 </head>
-
 <body>
 <div class="page-wrap">
 
@@ -770,7 +701,6 @@ app.get("/", (req, res) => {
       <img class="brand-logo" src="/vidgrab-logo.webp" alt="">
       <span>VidGrab</span>
     </a>
-
     <a class="top-link" href="/download?platform=other">
       Open downloader ↗
     </a>
@@ -781,12 +711,10 @@ app.get("/", (req, res) => {
   <main>
     <section class="hero">
       <div class="eyebrow">ONE PLACE FOR YOUR MEDIA LINKS</div>
-
       <h1>
         What do you want to
         <span class="gradient">download?</span>
       </h1>
-
       <p class="subtitle">
         Select your platform, paste a public video link,
         choose your preferred quality and download.
@@ -794,10 +722,7 @@ app.get("/", (req, res) => {
     </section>
 
     <h3>Select a platform</h3>
-
-    <section class="platform-grid">
-      ${cards}
-    </section>
+    <section class="platform-grid">${cards}</section>
 
     <p class="subtitle" style="text-align:center;margin-top:25px;font-size:12px">
       Only download media you own or have permission to save.
@@ -810,7 +735,6 @@ app.get("/", (req, res) => {
   <footer class="footer">
     © ${new Date().getFullYear()} VidGrab
   </footer>
-
 </div>
 </body>
 </html>`);
@@ -836,7 +760,6 @@ app.get("/download", (req, res) => {
   ${adsScript()}
   <style>${baseStyles()}</style>
 </head>
-
 <body>
 <div class="page-wrap">
 
@@ -845,18 +768,14 @@ app.get("/download", (req, res) => {
       <img class="brand-logo" src="/vidgrab-logo.webp" alt="">
       <span>VidGrab</span>
     </a>
-
     <a class="top-link" href="/">← All platforms</a>
   </header>
 
   ${adUnit(TOP_AD_SLOT)}
 
   <main class="downloader">
-
     <div class="selected-platform">
-      ${selected.logo
-        ? `<img src="${selected.logo}" alt="">`
-        : ""}
+      ${selected.logo ? `<img src="${selected.logo}" alt="">` : ""}
       ${selected.name.toUpperCase()} DOWNLOADER
     </div>
 
@@ -870,15 +789,9 @@ app.get("/download", (req, res) => {
     </p>
 
     <div class="input-row">
-      <input
-        type="text"
-        id="urlInput"
-        placeholder="Paste video link here..."
-        autocomplete="off">
-
-      <button class="paste-btn" id="pasteBtn">
-        Paste
-      </button>
+      <input type="text" id="urlInput"
+        placeholder="Paste video link here..." autocomplete="off">
+      <button class="paste-btn" id="pasteBtn">Paste</button>
     </div>
 
     <button class="primary-btn" id="analyzeBtn">
@@ -893,17 +806,11 @@ app.get("/download", (req, res) => {
     </div>
 
     <section class="quality-section" id="qualitySection">
-
-      <div class="quality-heading">
-        Select video quality
-      </div>
-
+      <div class="quality-heading">Select video quality</div>
       <div id="qualityList"></div>
-
       <button class="primary-btn" id="downloadBtn">
         Download Selected Quality
       </button>
-
     </section>
 
     <div class="helper-note">
@@ -912,10 +819,7 @@ app.get("/download", (req, res) => {
       have permission to save.
     </div>
 
-    <a class="back-link" href="/">
-      ← Choose another platform
-    </a>
-
+    <a class="back-link" href="/">← Choose another platform</a>
   </main>
 
   ${adUnit(MAIN_AD_SLOT)}
@@ -923,7 +827,6 @@ app.get("/download", (req, res) => {
   <footer class="footer">
     VidGrab · Fast & Simple Media Link Extractor
   </footer>
-
 </div>
 
 <script>
@@ -944,16 +847,13 @@ function showStatus(message, type = "") {
   statusBox.className = "status " + type;
 }
 
-document.getElementById("pasteBtn").addEventListener(
-  "click",
-  async () => {
-    try {
-      input.value = await navigator.clipboard.readText();
-    } catch {
-      showStatus("Please paste your link into the input box.");
-    }
+document.getElementById("pasteBtn").addEventListener("click", async () => {
+  try {
+    input.value = await navigator.clipboard.readText();
+  } catch {
+    showStatus("Please paste your link into the input box.");
   }
-);
+});
 
 analyzeBtn.addEventListener("click", async () => {
   const url = input.value.trim();
@@ -978,9 +878,7 @@ analyzeBtn.addEventListener("click", async () => {
   try {
     const response = await fetch("/api/info", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ url })
     });
 
@@ -1034,8 +932,10 @@ analyzeBtn.addEventListener("click", async () => {
 
       radio.addEventListener("change", () => {
         selectedFormat = format;
+
         document.querySelectorAll(".quality-option")
           .forEach(el => el.classList.remove("active"));
+
         label.classList.add("active");
       });
 
@@ -1076,9 +976,7 @@ downloadBtn.addEventListener("click", async () => {
   try {
     const response = await fetch("/api/download", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         url: currentUrl,
         formatId: selectedFormat.formatId
@@ -1091,7 +989,6 @@ downloadBtn.addEventListener("click", async () => {
     }
 
     const blob = await response.blob();
-
     const objectUrl = URL.createObjectURL(blob);
     const link = document.createElement("a");
 
@@ -1118,7 +1015,6 @@ downloadBtn.addEventListener("click", async () => {
   }
 });
 </script>
-
 </body>
 </html>`);
 });
@@ -1158,7 +1054,10 @@ app.post("/api/info", async (req, res) => {
     });
 
   } catch (error) {
-    console.error("Video analysis error:", error.stderr || error.message);
+    console.error(
+      "Video analysis error:",
+      error.stderr || error.message
+    );
 
     return res.status(500).json({
       error: "Video analysis failed. Check that the video is public and accessible. The server logs contain the technical error."
@@ -1179,10 +1078,7 @@ app.post("/api/download", async (req, res) => {
     });
   }
 
-  if (
-    !formatId ||
-    !/^[a-zA-Z0-9_.-]+$/.test(String(formatId))
-  ) {
+  if (!formatId || !/^[a-zA-Z0-9_.-]+$/.test(String(formatId))) {
     return res.status(400).json({
       error: "Invalid format selection."
     });
@@ -1191,7 +1087,6 @@ app.post("/api/download", async (req, res) => {
   const token = crypto.randomBytes(12).toString("hex");
 
   try {
-    // Re-check the format against the source.
     const info = await youtubedl(
       url,
       extractorOptions(),
@@ -1220,13 +1115,10 @@ app.post("/api/download", async (req, res) => {
       selected.acodec &&
       selected.acodec !== "none";
 
-    let formatSelector;
-
-    if (audioOnly || videoHasAudio) {
-      formatSelector = String(formatId);
-    } else {
-      formatSelector = String(formatId) + "+bestaudio/best";
-    }
+    const formatSelector =
+      audioOnly || videoHasAudio
+        ? String(formatId)
+        : String(formatId) + "+bestaudio/best";
 
     const outputTemplate = path.join(
       DOWNLOAD_DIR,
@@ -1238,18 +1130,12 @@ app.post("/api/download", async (req, res) => {
       noWarnings: true,
       noPart: true,
       restrictFilenames: true,
-
       format: formatSelector,
-
       output: outputTemplate,
-
       ffmpegLocation: FFMPEG_PATH,
-
       mergeOutputFormat: "mp4",
-
       jsRuntimes: "deno",
       remoteComponents: ["ejs:npm"],
-
       socketTimeout: 30,
       retries: 2
     };
@@ -1276,10 +1162,8 @@ app.post("/api/download", async (req, res) => {
     }
 
     const filePath = path.join(DOWNLOAD_DIR, filename);
-
     const stat = await fs.promises.stat(filePath);
 
-    // Limit individual files to 500 MB.
     if (stat.size > 500 * 1024 * 1024) {
       await fs.promises.unlink(filePath);
 
@@ -1290,12 +1174,9 @@ app.post("/api/download", async (req, res) => {
 
     const extension = path.extname(filename).toLowerCase();
 
-    const safeExtension =
-      audioOnly ? ".mp3" : extension;
-
     res.download(
       filePath,
-      "VidGrab-" + token + safeExtension,
+      "VidGrab-" + token + extension,
       async error => {
         try {
           await fs.promises.unlink(filePath);
@@ -1308,7 +1189,10 @@ app.post("/api/download", async (req, res) => {
     );
 
   } catch (error) {
-    console.error("Download error:", error.stderr || error.message);
+    console.error(
+      "Download error:",
+      error.stderr || error.message
+    );
 
     return res.status(500).json({
       error: "Download failed. The selected format may be unavailable, or the source website may have restricted access."
