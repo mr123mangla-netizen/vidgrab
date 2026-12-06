@@ -1,17 +1,19 @@
-
 {
   "name": "vidgrab-downloader",
-  "version": "3.0.0",
-  "description": "VidGrab video downloader with quality and file size selection",
+  "version": "4.0.0",
+  "private": true,
+  "description": "VidGrab public media link analyzer and downloader",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
-    "express": "^4.21.2",
-    "youtube-dl-exec": "^3.1.20",
     "deno": "^2.9.6",
-    "ffmpeg-static": "^5.2.0"
+    "express": "^4.21.2",
+    "ffmpeg-static": "^5.2.0",
+    "youtube-dl-exec": "^3.1.20"
   }
 }
-
