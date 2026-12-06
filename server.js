@@ -1,4 +1,3 @@
-
 'use strict';
 
 const express = require('express');
@@ -10,47 +9,233 @@ const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 
 let ffmpegPath = null;
+
 try {
   ffmpegPath = require('ffmpeg-static');
 } catch (error) {
-  console.warn('FFmpeg binary was not found. Separate audio/video formats may not merge.');
+  console.warn(
+    'FFmpeg binary was not found. Separate audio/video formats may not merge.'
+  );
 }
 
 const app = express();
+
 const PORT = Number(process.env.PORT) || 3000;
 const MAX_FILE_SIZE = 500 * 1024 * 1024;
 const MAX_ACTIVE_DOWNLOADS = 2;
 const JOB_TTL_MS = 30 * 60 * 1000;
 const DOWNLOAD_DIR = path.join(os.tmpdir(), 'vidgrab-downloads');
 
-// Check the JavaScript runtime during startup.
-const denoProbe = spawnSync('deno', ['--version'], {
-  encoding: 'utf8',
-  timeout: 5000
-});
-const DENO_AVAILABLE = !denoProbe.error && denoProbe.status === 0;
-const DENO_VERSION = DENO_AVAILABLE
-  ? String(denoProbe.stdout || '').trim().split(/\r?\n/)[0]
+// ==========================================
+// EXECUTABLE CHECKS
+// ==========================================
+
+const APP_VERSION = '4.1.1';
+const ANALYSIS_TIMEOUT_MS = 90000;
+const YTDLP_PATH = youtubedl.constants.YOUTUBE_DL_PATH;
+
+function probeExecutable(executable, args = ['--version']) {
+  const result = spawnSync(executable, args, {
+    encoding: 'utf8',
+    timeout: 10000,
+    maxBuffer: 1024 * 1024,
+    windowsHide: true
+  });
+
+  const available = !result.error && result.status === 0;
+  const output = String(result.stdout || result.stderr || '').trim();
+
+  return {
+    path: executable,
+    available,
+    version: available ? output.split(/\r?\n/)[0] : null,
+    error: available
+      ? null
+      : String(
+          (result.error && result.error.message) ||
+          output ||
+          'Executable failed with exit code ' + result.status
+        ).slice(0, 1200)
+  };
+}
+
+function findExecutable(candidates, args = ['--version']) {
+  let last = {
+    path: null,
+    available: false,
+    version: null,
+    error: 'Not installed'
+  };
+
+  const directories = String(process.env.PATH || '')
+    .split(path.delimiter);
+
+  for (const candidate of candidates.filter(Boolean)) {
+    const paths =
+      path.isAbsolute(candidate) || candidate.includes(path.sep)
+        ? [path.resolve(candidate)]
+        : directories
+            .filter(Boolean)
+            .map(directory => path.join(directory, candidate));
+
+    for (const executable of paths) {
+      if (!fs.existsSync(executable)) {
+        continue;
+      }
+
+      last = probeExecutable(executable, args);
+
+      if (last.available) {
+        return last;
+      }
+    }
+  }
+
+  return last;
+}
+
+function versionAtLeast(version, major, minor = 0) {
+  const match = String(version || '').match(
+    /(\d+)\.(\d+)\.(\d+)/
+  );
+
+  return Boolean(
+    match &&
+    (
+      Number(match[1]) > major ||
+      (
+        Number(match[1]) === major &&
+        Number(match[2]) >= minor
+      )
+    )
+  );
+}
+
+const YTDLP_TOOL = probeExecutable(
+  YTDLP_PATH,
+  ['--ignore-config', '--version']
+);
+
+const PYTHON_TOOL = findExecutable(['python3']);
+
+const DENO_TOOL = findExecutable([
+  process.env.DENO_BIN,
+  path.join(__dirname, 'node_modules', '.bin', 'deno'),
+  'deno'
+]);
+
+const NODE_TOOL = probeExecutable(process.execPath);
+
+const FFMPEG_TOOL = findExecutable(
+  [ffmpegPath, 'ffmpeg'],
+  ['-version']
+);
+
+ffmpegPath = FFMPEG_TOOL.available
+  ? FFMPEG_TOOL.path
   : null;
+
+const DENO_AVAILABLE = DENO_TOOL.available;
+const DENO_VERSION = DENO_TOOL.version;
+
+const JS_RUNTIME =
+  DENO_AVAILABLE && versionAtLeast(DENO_VERSION, 2, 3)
+    ? {
+        name: 'deno',
+        flag: 'deno:' + DENO_TOOL.path,
+        remoteComponents: 'ejs:npm'
+      }
+    : NODE_TOOL.available &&
+      versionAtLeast(NODE_TOOL.version, 22)
+      ? {
+          name: 'node',
+          flag: 'node:' + process.execPath,
+          remoteComponents: 'ejs:github'
+        }
+      : null;
+
+function toolHealth() {
+  return {
+    appVersion: APP_VERSION,
+    nodeVersion: process.version,
+    ytdlpAvailable: YTDLP_TOOL.available,
+    ytdlpVersion: YTDLP_TOOL.version,
+    pythonAvailable: PYTHON_TOOL.available,
+    pythonVersion: PYTHON_TOOL.version,
+    denoAvailable: DENO_AVAILABLE,
+    denoVersion: DENO_VERSION,
+    javascriptRuntime: JS_RUNTIME
+      ? JS_RUNTIME.name
+      : null,
+    ffmpegAvailable: FFMPEG_TOOL.available,
+    ffmpegVersion: FFMPEG_TOOL.version,
+    downloaderReady: Boolean(
+      YTDLP_TOOL.available &&
+      JS_RUNTIME &&
+      FFMPEG_TOOL.available
+    )
+  };
+}
+
+if (
+  require.main === module &&
+  process.argv.includes('--check-tools')
+) {
+  console.log(JSON.stringify(toolHealth(), null, 2));
+
+  for (const [name, tool] of Object.entries({
+    'yt-dlp': YTDLP_TOOL,
+    python3: PYTHON_TOOL,
+    deno: DENO_TOOL,
+    ffmpeg: FFMPEG_TOOL
+  })) {
+    if (!tool.available) {
+      console.error(name + ': ' + tool.error);
+    }
+  }
+
+  if (!JS_RUNTIME) {
+    console.error(
+      'A supported Deno or Node JavaScript runtime is required.'
+    );
+  }
+
+  process.exit(toolHealth().downloaderReady ? 0 : 1);
+}
 
 fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
 
+// ==========================================
+// EXPRESS CONFIGURATION
+// ==========================================
+
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
+
 app.use(express.json({ limit: '10kb' }));
-app.use(express.static(path.join(__dirname, 'public'), {
-  maxAge: '1d',
-  etag: true
-}));
+
+app.use(
+  express.static(path.join(__dirname, 'public'), {
+    maxAge: '1d',
+    etag: true
+  })
+);
 
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+  res.setHeader(
+    'Referrer-Policy',
+    'strict-origin-when-cross-origin'
+  );
+
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+
   res.setHeader(
     'Permissions-Policy',
     'camera=(), microphone=(), geolocation=()'
   );
+
   next();
 });
 
@@ -86,6 +271,7 @@ function adUnit(slot) {
         data-ad-format="auto"
         data-full-width-responsive="true"></ins>
     </div>
+
     <script>
       try {
         (window.adsbygoogle = window.adsbygoogle || []).push({});
@@ -199,14 +385,19 @@ const allowedDomains = [
 // ==========================================
 
 function validateUrl(value) {
-  if (typeof value !== 'string' || value.length > 2048) {
+  if (
+    typeof value !== 'string' ||
+    value.length > 2048
+  ) {
     return false;
   }
 
   try {
     const parsed = new URL(value);
 
-    if (!['http:', 'https:'].includes(parsed.protocol)) {
+    if (
+      !['http:', 'https:'].includes(parsed.protocol)
+    ) {
       return false;
     }
 
@@ -240,7 +431,22 @@ function validateUrl(value) {
       hostname === domain ||
       hostname.endsWith('.' + domain)
     );
+  } catch {
+    return false;
+  }
+}
 
+function isYouTubeUrl(value) {
+  try {
+    const host = new URL(value).hostname
+      .toLowerCase()
+      .replace(/^www\./, '');
+
+    return (
+      host === 'youtube.com' ||
+      host.endsWith('.youtube.com') ||
+      host === 'youtu.be'
+    );
   } catch {
     return false;
   }
@@ -254,7 +460,11 @@ const rateBuckets = new Map();
 
 function apiRateLimit(req, res, next) {
   const now = Date.now();
-  const key = req.ip || req.socket.remoteAddress || 'unknown';
+
+  const key =
+    req.ip ||
+    req.socket.remoteAddress ||
+    'unknown';
 
   const bucket = rateBuckets.get(key) || {
     count: 0,
@@ -282,58 +492,162 @@ function apiRateLimit(req, res, next) {
 // YT-DLP OPTIONS
 // ==========================================
 
-function extractorOptions(extractorClient = 'default') {
+function formatOptions() {
   const options = {
+    ignoreConfig: true,
+    noPlaylist: true,
+    noProgress: true,
+    socketTimeout: 30,
+    retries: 2
+  };
+
+  if (JS_RUNTIME) {
+    options.jsRuntimes = JS_RUNTIME.flag;
+
+    options.remoteComponents =
+      JS_RUNTIME.remoteComponents;
+  }
+
+  if (ffmpegPath) {
+    options.ffmpegLocation = ffmpegPath;
+  }
+
+  // Keep yt-dlp's maintained default client selection.
+  // Do not suppress warnings.
+  return options;
+}
+
+function extractorOptions() {
+  return {
+    ...formatOptions(),
     dumpSingleJson: true,
-    noPlaylist: true,
-    noWarnings: true,
-    socketTimeout: 30,
-    retries: 2,
-    remoteComponents: 'ejs:npm',
-    jsRuntimes: 'deno'
+    skipDownload: true
   };
-
-  // Limited public embedded-player fallback.
-  if (extractorClient === 'web_embedded') {
-    options.extractorArgs =
-      'youtube:player_client=web_embedded';
-  }
-
-  return options;
 }
 
-function formatOptions(extractorClient = 'default') {
-  const options = {
-    noPlaylist: true,
-    noWarnings: true,
-    socketTimeout: 30,
-    retries: 2,
-    remoteComponents: 'ejs:npm',
-    jsRuntimes: 'deno'
-  };
-
-  if (extractorClient === 'web_embedded') {
-    options.extractorArgs =
-      'youtube:player_client=web_embedded';
-  }
-
-  return options;
+function applicationError(code, message) {
+  return Object.assign(
+    new Error(message),
+    { code }
+  );
 }
 
-function isYouTubeUrl(value) {
+function redactDiagnostics(value) {
+  return String(value || '')
+    .replace(/\x1b\[[0-9;]*m/g, '')
+    .replace(/https?:\/\/[^\s"'<>]+/gi, '[url]')
+    .slice(-6000);
+}
+
+async function executeDownloader(
+  url,
+  flags,
+  timeout,
+  stage
+) {
+  if (!YTDLP_TOOL.available) {
+    throw applicationError(
+      'YT_DLP_UNAVAILABLE',
+      YTDLP_TOOL.error
+    );
+  }
+
+  if (isYouTubeUrl(url) && !JS_RUNTIME) {
+    throw applicationError(
+      'JS_RUNTIME_UNAVAILABLE',
+      'No supported JavaScript runtime was found.'
+    );
+  }
+
+  const startedAt = Date.now();
+
   try {
-    const host = new URL(value).hostname
-      .toLowerCase()
-      .replace(/^www\./, '');
-
-    return (
-      host === 'youtube.com' ||
-      host.endsWith('.youtube.com') ||
-      host === 'youtu.be'
+    // .exec preserves spawn failures that the wrapper's
+    // convenience JSON helper can obscure.
+    const result = await youtubedl.exec(
+      url,
+      flags,
+      {
+        timeout,
+        killSignal: 'SIGKILL',
+        windowsHide: true
+      }
     );
 
-  } catch {
-    return false;
+    const stderr = String(
+      result.stderr || ''
+    ).trim();
+
+    if (stderr) {
+      console.warn(
+        'Downloader diagnostics:',
+        JSON.stringify({
+          stage,
+          stderr: redactDiagnostics(stderr)
+        })
+      );
+    }
+
+    return result;
+  } catch (error) {
+    error.stage = stage;
+    error.elapsedMs = Date.now() - startedAt;
+
+    if (
+      error.code === 'ETIMEDOUT' ||
+      (
+        error.elapsedMs >= timeout - 1000 &&
+        (
+          error.killed ||
+          error.signalCode ||
+          error.signal
+        )
+      )
+    ) {
+      error.timedOut = true;
+    }
+
+    throw error;
+  }
+}
+
+async function readMediaInfo(url) {
+  const result = await executeDownloader(
+    url,
+    extractorOptions(),
+    ANALYSIS_TIMEOUT_MS,
+    'analyze'
+  );
+
+  try {
+    const info = JSON.parse(
+      String(result.stdout || '')
+    );
+
+    if (
+      !info ||
+      typeof info !== 'object' ||
+      Array.isArray(info)
+    ) {
+      throw new Error(
+        'Expected a media information object.'
+      );
+    }
+
+    return {
+      info,
+      stderr: String(result.stderr || '')
+    };
+  } catch (cause) {
+    const error = applicationError(
+      'INVALID_EXTRACTOR_OUTPUT',
+      'The downloader returned invalid JSON.'
+    );
+
+    error.stderr = String(result.stderr || '');
+    error.cause = cause;
+
+    throw error;
   }
 }
 
@@ -342,74 +656,29 @@ function isYouTubeUrl(value) {
 // ==========================================
 
 async function extractMediaInfo(url) {
-  let defaultError = null;
+  const { info, stderr } = await readMediaInfo(url);
 
-  try {
-    const info = await youtubedl(
-      url,
-      extractorOptions('default'),
-      { timeout: 120000 }
-    );
+  const formats = getAvailableFormats(
+    info,
+    'default'
+  );
 
-    const formats = getAvailableFormats(info, 'default');
-
-    if (formats.length) {
-      return {
-        info,
-        formats,
-        extractorClient: 'default'
-      };
-    }
-
-    defaultError = new Error(
+  if (!formats.length) {
+    const error = applicationError(
+      'NO_DOWNLOADABLE_FORMATS',
       'The source did not return downloadable formats.'
     );
 
-  } catch (error) {
-    defaultError = error;
+    error.stderr = stderr;
+
+    throw error;
   }
 
-  // Try the public embedded player for YouTube only.
-  if (isYouTubeUrl(url)) {
-    try {
-      const info = await youtubedl(
-        url,
-        extractorOptions('web_embedded'),
-        { timeout: 120000 }
-      );
-
-      const formats = getAvailableFormats(
-        info,
-        'web_embedded'
-      );
-
-      if (formats.length) {
-        return {
-          info,
-          formats,
-          extractorClient: 'web_embedded'
-        };
-      }
-
-      throw new Error(
-        'This YouTube video did not expose formats through its embedded player.'
-      );
-
-    } catch (embeddedError) {
-      if (
-        defaultError &&
-        embeddedError &&
-        !embeddedError.cause
-      ) {
-        embeddedError.cause = defaultError;
-      }
-
-      throw embeddedError;
-    }
-  }
-
-  throw defaultError ||
-    new Error('Could not analyze this media link.');
+  return {
+    info,
+    formats,
+    extractorClient: 'default'
+  };
 }
 
 // ==========================================
@@ -431,7 +700,9 @@ function formatSize(bytes) {
   }
 
   if (value < 1024 * 1024 * 1024) {
-    return (value / (1024 * 1024)).toFixed(1) + ' MB';
+    return (
+      value / (1024 * 1024)
+    ).toFixed(1) + ' MB';
   }
 
   return (
@@ -455,13 +726,17 @@ function getAvailableFormats(
     format.format_id &&
     format.acodec &&
     format.acodec !== 'none' &&
-    (!format.vcodec || format.vcodec === 'none') &&
+    (
+      !format.vcodec ||
+      format.vcodec === 'none'
+    ) &&
     !format.has_drm
   );
 
   audioFormats.sort(
-    (a, b) => (b.abr || b.tbr || 0) -
-              (a.abr || a.tbr || 0)
+    (a, b) =>
+      (b.abr || b.tbr || 0) -
+      (a.abr || a.tbr || 0)
   );
 
   const bestAudio = audioFormats[0];
@@ -553,7 +828,9 @@ function getAvailableFormats(
     });
   }
 
-  results.sort((a, b) => b.height - a.height);
+  results.sort(
+    (a, b) => b.height - a.height
+  );
 
   if (bestAudio) {
     const audioBytes =
@@ -581,96 +858,274 @@ function getAvailableFormats(
 // ERROR HANDLING
 // ==========================================
 
-function safeErrorMessage(error) {
-  const primary = error &&
-    (error.stderr || error.message || '');
+function errorChain(error) {
+  const chain = [];
+  const seen = new Set();
 
-  const cause = error &&
-    error.cause &&
-    (error.cause.stderr || error.cause.message || '');
-
-  const detail = String(primary + ' ' + cause)
-    .toLowerCase();
-
-  if (
-    detail.includes('private') ||
-    detail.includes('login') ||
-    detail.includes('sign in')
+  while (
+    error &&
+    !seen.has(error) &&
+    chain.length < 5
   ) {
-    return 'This media is private or requires a sign-in. VidGrab only supports publicly accessible media.';
+    seen.add(error);
+    chain.push(error);
+    error = error.cause;
   }
 
-  if (
-    detail.includes('only embeddable') ||
-    detail.includes('not embeddable') ||
-    detail.includes('embedding is disabled')
-  ) {
-    return 'This YouTube video does not allow embedding, so the public embedded-player fallback cannot be used. Try a different public video.';
-  }
-
-  if (
-    detail.includes('not available') ||
-    detail.includes('unavailable') ||
-    detail.includes('removed')
-  ) {
-    return 'This video is unavailable or has been removed by its source website.';
-  }
-
-  if (detail.includes('unsupported url')) {
-    return 'This link is not supported. Please check the URL and try again.';
-  }
-
-  if (
-    detail.includes('ffmpeg') ||
-    detail.includes('postprocessing')
-  ) {
-    return 'The video was found, but its audio/video tracks could not be combined. Please try another quality.';
-  }
-
-  if (
-    detail.includes('js runtime') ||
-    detail.includes('javascript runtime') ||
-    detail.includes('deno') ||
-    detail.includes('ejs')
-  ) {
-    return 'The server is missing YouTube JavaScript challenge support. Check /api/health on Render and confirm that Deno is installed during deployment.';
-  }
-
-  if (
-    detail.includes('po token') ||
-    detail.includes('http error 403') ||
-    detail.includes('403: forbidden') ||
-    detail.includes('forbidden')
-  ) {
-    return 'YouTube is refusing this request from the hosting server. Some videos and formats require YouTube verification; VidGrab can only retry the public embedded player when the video owner allows embedding.';
-  }
-
-  if (
-    detail.includes('sign in to confirm') ||
-    detail.includes('bot') ||
-    detail.includes('captcha')
-  ) {
-    return 'The source website is asking for verification. VidGrab cannot bypass sign-in, CAPTCHA, or access restrictions.';
-  }
-
-  return 'The source website could not provide this media right now. Try another public link or a different quality.';
+  return chain;
 }
 
-function isYoutubeVerificationError(error) {
-  const detail = String(
-    (error && (error.stderr || error.message)) || ''
-  ).toLowerCase();
+function publicError(error) {
+  const chain = errorChain(error);
 
-  return (
-    detail.includes('po token') ||
-    detail.includes('http error 403') ||
-    detail.includes('403: forbidden') ||
-    detail.includes('forbidden') ||
-    detail.includes('sign in to confirm') ||
-    detail.includes('confirm you') ||
-    detail.includes('no formats found') ||
-    detail.includes('no video formats')
+  const detail = chain
+    .map(item => {
+      if (String(item.stderr || '').trim()) {
+        return String(item.stderr);
+      }
+
+      // tinyspawn includes the command in this message.
+      // A --socket-timeout argument is not proof of a timeout.
+      if (
+        item.name === 'ChildProcessError' ||
+        item.command
+      ) {
+        return '';
+      }
+
+      return String(item.message || '');
+    })
+    .join('\n')
+    .toLowerCase();
+
+  const codes = new Set(
+    chain.map(item => item.code)
   );
+
+  const failure = (
+    code,
+    message,
+    status = 502
+  ) => ({
+    code,
+    message,
+    status
+  });
+
+  if (
+    codes.has('YT_DLP_UNAVAILABLE') ||
+    codes.has('ENOENT') ||
+    codes.has('EACCES') ||
+    /no such option|unrecognized (?:argument|option)|unsupported python|python.*(?:not found|not supported)/.test(detail)
+  ) {
+    return failure(
+      'DOWNLOADER_SETUP',
+      'The download service is not configured correctly. Please try again after the site owner updates it.',
+      503
+    );
+  }
+
+  if (
+    codes.has('JS_RUNTIME_UNAVAILABLE') ||
+    /no supported javascript runtime|(?:js|javascript) runtime.*(?:not found|not supported)|challenge solving failed|nsig extraction failed|signature extraction failed|ejs.*(?:missing|not found|not supported)/.test(detail)
+  ) {
+    return failure(
+      'JAVASCRIPT_SUPPORT',
+      'The download service could not process this video. Its media extractor may need an update.',
+      503
+    );
+  }
+
+  if (
+    chain.some(item =>
+      item.timedOut ||
+      item.code === 'ETIMEDOUT'
+    ) ||
+    /timed out|read timeout|connection timeout|timeout (?:expired|exceeded)/.test(detail)
+  ) {
+    return failure(
+      'SOURCE_TIMEOUT',
+      'The source took too long to respond. Please try again shortly.',
+      504
+    );
+  }
+
+  if (
+    chain.some(item =>
+      item.signalCode ||
+      item.signal ||
+      item.killed
+    )
+  ) {
+    return failure(
+      'PROCESS_INTERRUPTED',
+      'The server interrupted this request. Please try again shortly.',
+      503
+    );
+  }
+
+  // Check verification before generic sign-in messages.
+  if (
+    /sign in to confirm|confirm you(?:'|’)?re not a bot|captcha|not a bot|po.?token|proof of origin/.test(detail)
+  ) {
+    return failure(
+      'SOURCE_VERIFICATION',
+      'The source is asking this server for verification, so this video cannot be downloaded right now.'
+    );
+  }
+
+  if (
+    /http error 429|429:|too many requests/.test(detail)
+  ) {
+    return failure(
+      'SOURCE_RATE_LIMIT',
+      'The source is limiting requests from this server. Please try again later.',
+      503
+    );
+  }
+
+  if (
+    /http error 403|403: forbidden|forbidden/.test(detail)
+  ) {
+    return failure(
+      'SOURCE_FORBIDDEN',
+      'The source refused this request from the server. Please try another public video.'
+    );
+  }
+
+  if (
+    /private video|private media|login required|log in|sign in|requires authentication|members.only|age.restricted/.test(detail)
+  ) {
+    return failure(
+      'SIGN_IN_REQUIRED',
+      'This media requires sign-in or additional access. VidGrab supports publicly accessible media.'
+    );
+  }
+
+  // A missing quality does not mean the video was removed.
+  if (
+    codes.has('SELECTED_FORMAT_UNAVAILABLE') ||
+    /requested format.*not available|selected format.*no longer available/.test(detail)
+  ) {
+    return failure(
+      'FORMAT_UNAVAILABLE',
+      'The selected quality is no longer available. Analyze the link again and choose another quality.'
+    );
+  }
+
+  if (
+    codes.has('NO_DOWNLOADABLE_FORMATS') ||
+    /no (?:video )?formats|did not return downloadable formats|only images are available/.test(detail)
+  ) {
+    return failure(
+      'NO_FORMATS',
+      'The source did not provide a downloadable format for this link.'
+    );
+  }
+
+  if (/unsupported url/.test(detail)) {
+    return failure(
+      'UNSUPPORTED_URL',
+      'This link is not supported. Please check the URL and try again.',
+      400
+    );
+  }
+
+  if (
+    /video (?:is )?unavailable|video has been removed|video is not available|not available in your country|geo.restrict|does not exist/.test(detail)
+  ) {
+    return failure(
+      'MEDIA_UNAVAILABLE',
+      'This video is unavailable from the source or is restricted in the server\'s region.'
+    );
+  }
+
+  if (
+    codes.has('FFMPEG_UNAVAILABLE') ||
+    /ffmpeg.*(?:not found|not installed)|ffprobe.*(?:not found|not installed)/.test(detail)
+  ) {
+    return failure(
+      'MEDIA_PROCESSOR_SETUP',
+      'The server could not prepare this media file. Please try again after the site owner updates it.',
+      503
+    );
+  }
+
+  if (
+    /postprocessing|conversion failed|error while opening encoder/.test(detail)
+  ) {
+    return failure(
+      'MEDIA_PROCESSING',
+      'The audio or video could not be processed. Please try another quality.'
+    );
+  }
+
+  if (
+    /over the size limit|max.filesize|larger than max|no space left|enospc/.test(detail)
+  ) {
+    return failure(
+      'FILE_LIMIT',
+      'This file exceeds the server\'s download limit. Please choose a smaller quality.'
+    );
+  }
+
+  if (codes.has('INVALID_EXTRACTOR_OUTPUT')) {
+    return failure(
+      'EXTRACTOR_RESPONSE',
+      'The download service returned an unexpected response. Please try again shortly.'
+    );
+  }
+
+  if (
+    /eai_again|enotfound|econnreset|connection (?:reset|refused)|name or service not known|temporary failure in name resolution|network is unreachable/.test(detail) ||
+    [
+      'EAI_AGAIN',
+      'ENOTFOUND',
+      'ECONNRESET',
+      'ECONNREFUSED'
+    ].some(code => codes.has(code))
+  ) {
+    return failure(
+      'SOURCE_CONNECTION',
+      'The server could not connect to the source. Please try again shortly.'
+    );
+  }
+
+  return failure(
+    'EXTRACTION_FAILED',
+    'The source could not provide this media right now. Please try another public link.'
+  );
+}
+
+function logDownloaderError(
+  event,
+  error,
+  requestId
+) {
+  const failure = publicError(error);
+
+  console.error(
+    event + ':',
+    JSON.stringify({
+      requestId,
+      code: failure.code,
+      errors: errorChain(error).map(item => ({
+        name: item.name,
+        code: item.code,
+        stage: item.stage,
+        exitCode: item.exitCode,
+        signal: item.signalCode || item.signal,
+        timedOut: Boolean(item.timedOut),
+        elapsedMs: item.elapsedMs,
+        message: redactDiagnostics(item.message),
+        stderr: redactDiagnostics(item.stderr)
+      }))
+    })
+  );
+}
+
+function safeErrorMessage(error) {
+  return publicError(error).message;
 }
 
 // ==========================================
@@ -679,12 +1134,18 @@ function isYoutubeVerificationError(error) {
 
 const jobs = new Map();
 const downloadQueue = [];
+
 let activeDownloads = 0;
 
 function removeJobFiles(job) {
-  if (!job || !job.filePath) return;
+  if (!job || !job.filePath) {
+    return;
+  }
 
-  fs.promises.unlink(job.filePath).catch(() => {});
+  fs.promises
+    .unlink(job.filePath)
+    .catch(() => {});
+
   job.filePath = null;
 }
 
@@ -705,16 +1166,27 @@ function processQueue() {
 
     runDownloadJob(job)
       .catch(error => {
-        console.error(
-          'Download job failed:',
-          error && (error.stderr || error.message || error)
+        logDownloaderError(
+          'Download job failed',
+          error,
+          job.id
         );
 
         job.status = 'error';
-        job.error = safeErrorMessage(error);
+        job.errorCode = publicError(error).code;
+
+        job.error =
+          safeErrorMessage(error) +
+          ' Reference: ' +
+          job.errorCode +
+          '.';
       })
       .finally(() => {
-        activeDownloads = Math.max(0, activeDownloads - 1);
+        activeDownloads = Math.max(
+          0,
+          activeDownloads - 1
+        );
+
         processQueue();
       });
   }
@@ -728,86 +1200,30 @@ async function downloadUsingClient(
   job,
   extractorClient
 ) {
-  const info = await youtubedl(
-    job.url,
-    extractorOptions(extractorClient),
-    { timeout: 120000 }
-  );
+  const { info } = await readMediaInfo(job.url);
 
   const formats = Array.isArray(info.formats)
     ? info.formats
     : [];
 
-  let selected = formats.find(
-    format =>
-      String(format.format_id) === String(job.formatId)
+  let selected = formats.find(format =>
+    String(format.format_id) ===
+    String(job.formatId)
   );
 
-  // Try to match the same resolution if the embedded
-  // player returns different format IDs.
-  if (!selected && extractorClient === 'web_embedded') {
-    if (job.audioOnly) {
-      selected = formats
-        .filter(format =>
-          format.acodec &&
-          format.acodec !== 'none' &&
-          (!format.vcodec || format.vcodec === 'none') &&
-          !format.has_drm
-        )
-        .sort(
-          (a, b) =>
-            (b.abr || b.tbr || 0) -
-            (a.abr || a.tbr || 0)
-        )[0];
-
-    } else {
-      const videos = formats.filter(format =>
-        format.vcodec &&
-        format.vcodec !== 'none' &&
-        Number(format.height) > 0 &&
-        !format.has_drm
-      );
-
-      videos.sort((a, b) => {
-        const target = Number(job.height) || 0;
-        const aHeight = Number(a.height) || 0;
-        const bHeight = Number(b.height) || 0;
-
-        const aDistance = target
-          ? Math.abs(aHeight - target)
-          : -aHeight;
-
-        const bDistance = target
-          ? Math.abs(bHeight - target)
-          : -bHeight;
-
-        if (aDistance !== bDistance) {
-          return aDistance - bDistance;
-        }
-
-        const aMp4 = a.ext === 'mp4' ? 1 : 0;
-        const bMp4 = b.ext === 'mp4' ? 1 : 0;
-
-        if (aMp4 !== bMp4) {
-          return bMp4 - aMp4;
-        }
-
-        return (b.tbr || 0) - (a.tbr || 0);
-      });
-
-      selected = videos[0];
-    }
-  }
-
   if (!selected || selected.has_drm) {
-    throw new Error(
+    throw applicationError(
+      'SELECTED_FORMAT_UNAVAILABLE',
       'The selected format is no longer available for this source.'
     );
   }
 
   const audioOnly =
     selected.acodec !== 'none' &&
-    (!selected.vcodec || selected.vcodec === 'none');
+    (
+      !selected.vcodec ||
+      selected.vcodec === 'none'
+    );
 
   const videoHasAudio = Boolean(
     selected.acodec &&
@@ -817,7 +1233,8 @@ async function downloadUsingClient(
   const formatSelector =
     audioOnly || videoHasAudio
       ? String(selected.format_id)
-      : String(selected.format_id) + '+bestaudio/best';
+      : String(selected.format_id) +
+        '+bestaudio/best';
 
   const outputTemplate = path.join(
     DOWNLOAD_DIR,
@@ -844,18 +1261,59 @@ async function downloadUsingClient(
     flags.mergeOutputFormat = 'mp4';
   }
 
+  if (
+    (audioOnly || !videoHasAudio) &&
+    !ffmpegPath
+  ) {
+    throw applicationError(
+      'FFMPEG_UNAVAILABLE',
+      'FFmpeg is not available.'
+    );
+  }
+
   if (audioOnly) {
     flags.extractAudio = true;
     flags.audioFormat = 'mp3';
   }
 
-  await youtubedl(
+  // Read the final path after merging or conversion.
+  flags.print = 'after_move:filepath';
+  flags.noSimulate = true;
+  flags.quiet = true;
+
+  const result = await executeDownloader(
     job.url,
     flags,
-    { timeout: 10 * 60 * 1000 }
+    10 * 60 * 1000,
+    'download'
   );
 
-  return { selected, audioOnly };
+  const outputPath = String(
+    result.stdout || ''
+  )
+    .trim()
+    .split(/\r?\n/)
+    .pop();
+
+  const filePath = outputPath
+    ? path.resolve(outputPath)
+    : null;
+
+  if (
+    !filePath ||
+    path.dirname(filePath) !== DOWNLOAD_DIR ||
+    !path.basename(filePath).startsWith(job.id + '.')
+  ) {
+    throw new Error(
+      'Processed media file was not created.'
+    );
+  }
+
+  return {
+    selected,
+    audioOnly,
+    filePath
+  };
 }
 
 // ==========================================
@@ -863,55 +1321,31 @@ async function downloadUsingClient(
 // ==========================================
 
 async function runDownloadJob(job) {
-  let prepared;
+  job.message = 'Checking the selected format';
 
-  try {
-    job.message = 'Checking the selected format';
-
-    prepared = await downloadUsingClient(
-      job,
-      job.extractorClient
-    );
-
-  } catch (error) {
-    if (
-      !isYouTubeUrl(job.url) ||
-      job.extractorClient === 'web_embedded' ||
-      !isYoutubeVerificationError(error)
-    ) {
-      throw error;
-    }
-
-    job.message =
-      'Trying the public embedded-player option, when this video allows embedding';
-
-    prepared = await downloadUsingClient(
-      job,
-      'web_embedded'
-    );
-  }
-
-  const files = await fs.promises.readdir(DOWNLOAD_DIR);
-
-  const filename = files.find(file =>
-    file.startsWith(job.id + '.') &&
-    !file.endsWith('.part')
+  const prepared = await downloadUsingClient(
+    job,
+    'default'
   );
 
-  if (!filename) {
-    throw new Error('Processed media file was not created.');
-  }
-
-  const filePath = path.join(DOWNLOAD_DIR, filename);
+  const filePath = prepared.filePath;
+  const filename = path.basename(filePath);
   const stat = await fs.promises.stat(filePath);
 
   if (!stat.isFile() || stat.size <= 0) {
-    throw new Error('The processed file is empty.');
+    throw new Error(
+      'The processed file is empty.'
+    );
   }
 
   if (stat.size > MAX_FILE_SIZE) {
-    await fs.promises.unlink(filePath).catch(() => {});
-    throw new Error('File is over the size limit.');
+    await fs.promises
+      .unlink(filePath)
+      .catch(() => {});
+
+    throw new Error(
+      'File is over the size limit.'
+    );
   }
 
   job.filePath = filePath;
@@ -960,7 +1394,6 @@ const cleanupTimer = setInterval(() => {
       rateBuckets.delete(ip);
     }
   }
-
 }, 5 * 60 * 1000);
 
 if (typeof cleanupTimer.unref === 'function') {
@@ -1048,7 +1481,9 @@ function baseStyles() {
     }
 
     @keyframes auroraRotate {
-      to { transform: rotate(360deg); }
+      to {
+        transform: rotate(360deg);
+      }
     }
 
     @keyframes pageEnter {
@@ -1078,7 +1513,9 @@ function baseStyles() {
     }
 
     @keyframes gradientFlow {
-      to { background-position: 200% center; }
+      to {
+        background-position: 200% center;
+      }
     }
 
     @keyframes glowPulse {
@@ -1102,17 +1539,29 @@ function baseStyles() {
     }
 
     @keyframes shimmer {
-      from { background-position: -180% 0; }
-      to { background-position: 180% 0; }
+      from {
+        background-position: -180% 0;
+      }
+
+      to {
+        background-position: 180% 0;
+      }
     }
 
     @keyframes spin {
-      to { transform: rotate(360deg); }
+      to {
+        transform: rotate(360deg);
+      }
     }
 
     @keyframes scan {
-      0% { transform: translateX(-120%); }
-      100% { transform: translateX(120%); }
+      0% {
+        transform: translateX(-120%);
+      }
+
+      100% {
+        transform: translateX(120%);
+      }
     }
 
     #snowCanvas {
@@ -1287,8 +1736,13 @@ function baseStyles() {
       height: 17px;
     }
 
-    .transition-preview-line.medium { width: 66%; }
-    .transition-preview-line.short { width: 42%; }
+    .transition-preview-line.medium {
+      width: 66%;
+    }
+
+    .transition-preview-line.short {
+      width: 42%;
+    }
 
     .transition-preview-input {
       height: 42px;
@@ -1410,7 +1864,10 @@ function baseStyles() {
       z-index: 10;
     }
 
-    .settings summary { list-style: none; cursor: pointer; }
+    .settings summary {
+      list-style: none;
+      cursor: pointer;
+    }
 
     .settings summary::-webkit-details-marker {
       display: none;
@@ -1776,8 +2233,13 @@ function baseStyles() {
       overflow-wrap: anywhere;
     }
 
-    .status.error { color: #ffaaaa; }
-    .status.success { color: #8df1c4; }
+    .status.error {
+      color: #ffaaaa;
+    }
+
+    .status.success {
+      color: #8df1c4;
+    }
 
     .video-info {
       display: none;
@@ -1995,7 +2457,9 @@ function baseStyles() {
       transition: opacity .16s ease, width .16s ease, height .16s ease, border-color .16s ease, background .16s ease;
     }
 
-    .custom-cursor.visible { opacity: 1; }
+    .custom-cursor.visible {
+      opacity: 1;
+    }
 
     .custom-cursor.ring {
       border: 1.5px solid rgba(176, 160, 255, .95);
@@ -2038,17 +2502,25 @@ function baseStyles() {
 
     @media (hover: hover) and (pointer: fine) {
       body[data-cursor="ring"],
-      body[data-cursor="ring"] * { cursor: none !important; }
+      body[data-cursor="ring"] * {
+        cursor: none !important;
+      }
 
       body[data-cursor="glow"],
-      body[data-cursor="glow"] * { cursor: none !important; }
+      body[data-cursor="glow"] * {
+        cursor: none !important;
+      }
 
       body[data-cursor="minimal"],
-      body[data-cursor="minimal"] * { cursor: none !important; }
+      body[data-cursor="minimal"] * {
+        cursor: none !important;
+      }
     }
 
     @media (hover: none), (pointer: coarse) {
-      .custom-cursor { display: none !important; }
+      .custom-cursor {
+        display: none !important;
+      }
     }
 
     @media (max-width: 760px) {
@@ -2058,33 +2530,91 @@ function baseStyles() {
     }
 
     @media (max-width: 520px) {
-      body { padding: 14px 12px 30px; }
-      .topbar { margin-bottom: 14px; }
-      .brand { font-size: 22px; }
-      .brand-mark { width: 33px; height: 33px; }
-      .top-link, .settings-summary { min-height: 35px; padding: 8px 10px; font-size: 11px; }
-      .hero { margin: 17px auto 23px; }
-      h1 { letter-spacing: -1.8px; }
-      .platform-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-      .platform-card { min-height: 137px; }
-      .downloader { padding: 24px 16px; border-radius: 19px; }
-      .input-row { flex-direction: column; }
-      .paste-btn { min-height: 43px; }
-      .quality-size { font-size: 10px; }
-      .workflow-step { font-size: 9px; }
+      body {
+        padding: 14px 12px 30px;
+      }
+
+      .topbar {
+        margin-bottom: 14px;
+      }
+
+      .brand {
+        font-size: 22px;
+      }
+
+      .brand-mark {
+        width: 33px;
+        height: 33px;
+      }
+
+      .top-link,
+      .settings-summary {
+        min-height: 35px;
+        padding: 8px 10px;
+        font-size: 11px;
+      }
+
+      .hero {
+        margin: 17px auto 23px;
+      }
+
+      h1 {
+        letter-spacing: -1.8px;
+      }
+
+      .platform-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+
+      .platform-card {
+        min-height: 137px;
+      }
+
+      .downloader {
+        padding: 24px 16px;
+        border-radius: 19px;
+      }
+
+      .input-row {
+        flex-direction: column;
+      }
+
+      .paste-btn {
+        min-height: 43px;
+      }
+
+      .quality-size {
+        font-size: 10px;
+      }
+
+      .workflow-step {
+        font-size: 9px;
+      }
     }
 
     @media (prefers-reduced-motion: reduce) {
-      *, *::before, *::after {
+      *,
+      *::before,
+      *::after {
         animation-duration: .01ms !important;
         animation-iteration-count: 1 !important;
         scroll-behavior: auto !important;
         transition-duration: .01ms !important;
       }
 
-      #snowCanvas { display: none !important; }
-      body[data-cursor], body[data-cursor] * { cursor: auto !important; }
-      .custom-cursor { display: none !important; }
+      #snowCanvas {
+        display: none !important;
+      }
+
+      body[data-cursor],
+      body[data-cursor] * {
+        cursor: auto !important;
+      }
+
+      .custom-cursor {
+        display: none !important;
+      }
     }
   `;
 }
@@ -2095,18 +2625,23 @@ function baseStyles() {
 
 function effectsMarkup() {
   return `
-    <canvas id="snowCanvas" aria-hidden="true"></canvas>
+    <canvas
+      id="snowCanvas"
+      aria-hidden="true"
+    ></canvas>
 
-    <div id="customCursor"
+    <div
+      id="customCursor"
       class="custom-cursor ring"
-      aria-hidden="true"></div>
+      aria-hidden="true"
+    ></div>
 
-    <div id="pageTransition"
+    <div
+      id="pageTransition"
       data-destination="download"
-      aria-hidden="true">
-
+      aria-hidden="true"
+    >
       <div class="transition-sheet">
-
         <div class="transition-topbar">
           <div class="brand">
             <span class="brand-mark">V</span>
@@ -2119,15 +2654,24 @@ function effectsMarkup() {
         </div>
 
         <div class="transition-center">
-          <div class="transition-kicker" id="transitionKicker">
+          <div
+            class="transition-kicker"
+            id="transitionKicker"
+          >
             PREPARING DOWNLOADER
           </div>
 
-          <h2 class="transition-title" id="transitionTitle">
+          <h2
+            class="transition-title"
+            id="transitionTitle"
+          >
             Download with<br><span>VidGrab</span>
           </h2>
 
-          <p class="transition-description" id="transitionDescription">
+          <p
+            class="transition-description"
+            id="transitionDescription"
+          >
             Your next page is sliding into place…
           </p>
 
@@ -2138,7 +2682,10 @@ function effectsMarkup() {
             <div class="transition-preview-input"></div>
             <div class="transition-preview-button"></div>
 
-            <div class="transition-platforms" aria-hidden="true">
+            <div
+              class="transition-platforms"
+              aria-hidden="true"
+            >
               <div class="transition-platform-tile"></div>
               <div class="transition-platform-tile"></div>
               <div class="transition-platform-tile"></div>
@@ -2161,34 +2708,51 @@ function effectsMarkup() {
 
 function settingsMarkup() {
   return `
-    <details class="settings" id="effectsSettings">
-
+    <details
+      class="settings"
+      id="effectsSettings"
+    >
       <summary class="settings-summary">
         ✦ Effects
       </summary>
 
       <div class="settings-panel">
-
         <div class="setting-row">
-          <label for="cursorSelect">Custom cursor</label>
+          <label for="cursorSelect">
+            Custom cursor
+          </label>
 
           <select id="cursorSelect">
-            <option value="ring">Aurora ring</option>
-            <option value="glow">Glow dot</option>
-            <option value="minimal">Minimal dot</option>
+            <option value="ring">
+              Aurora ring
+            </option>
+
+            <option value="glow">
+              Glow dot
+            </option>
+
+            <option value="minimal">
+              Minimal dot
+            </option>
           </select>
         </div>
 
         <div class="setting-row">
-          <label for="snowToggle">Interactive snowfall</label>
-          <input id="snowToggle" type="checkbox" checked>
+          <label for="snowToggle">
+            Interactive snowfall
+          </label>
+
+          <input
+            id="snowToggle"
+            type="checkbox"
+            checked
+          >
         </div>
 
         <p class="settings-help">
           Your choices are saved on this device.
           Touchscreen devices keep their normal touch controls.
         </p>
-
       </div>
     </details>
   `;
@@ -2203,42 +2767,57 @@ function globalScripts() {
     (() => {
       const reducedMotion =
         window.matchMedia &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        window.matchMedia(
+          '(prefers-reduced-motion: reduce)'
+        ).matches;
 
       const coarsePointer =
         window.matchMedia &&
-        window.matchMedia('(pointer: coarse)').matches;
+        window.matchMedia(
+          '(pointer: coarse)'
+        ).matches;
 
-      const canvas = document.getElementById('snowCanvas');
-      const cursor = document.getElementById('customCursor');
-      const cursorSelect = document.getElementById('cursorSelect');
-      const snowToggle = document.getElementById('snowToggle');
+      const canvas =
+        document.getElementById('snowCanvas');
+
+      const cursor =
+        document.getElementById('customCursor');
+
+      const cursorSelect =
+        document.getElementById('cursorSelect');
+
+      const snowToggle =
+        document.getElementById('snowToggle');
 
       let cursorMode = 'ring';
       let snowEnabled = !reducedMotion;
 
       try {
         cursorMode =
-          localStorage.getItem('vidgrab-cursor') || 'ring';
+          localStorage.getItem('vidgrab-cursor') ||
+          'ring';
 
         const savedSnow =
           localStorage.getItem('vidgrab-snow');
 
         if (savedSnow !== null) {
           snowEnabled =
-            savedSnow === 'on' && !reducedMotion;
+            savedSnow === 'on' &&
+            !reducedMotion;
         }
-
       } catch (e) {}
 
-      if (!['ring', 'glow', 'minimal'].includes(cursorMode)) {
+      if (
+        !['ring', 'glow', 'minimal'].includes(cursorMode)
+      ) {
         cursorMode = 'ring';
       }
 
       document.body.dataset.cursor = cursorMode;
 
       if (cursor) {
-        cursor.className = 'custom-cursor ' + cursorMode;
+        cursor.className =
+          'custom-cursor ' + cursorMode;
       }
 
       if (cursorSelect) {
@@ -2250,78 +2829,104 @@ function globalScripts() {
       }
 
       if (cursorSelect) {
-        cursorSelect.addEventListener('change', () => {
-          cursorMode = cursorSelect.value;
+        cursorSelect.addEventListener(
+          'change',
+          () => {
+            cursorMode = cursorSelect.value;
 
-          document.body.dataset.cursor = cursorMode;
+            document.body.dataset.cursor =
+              cursorMode;
 
-          if (cursor) {
-            cursor.className = 'custom-cursor ' + cursorMode;
+            if (cursor) {
+              cursor.className =
+                'custom-cursor ' + cursorMode;
+            }
+
+            try {
+              localStorage.setItem(
+                'vidgrab-cursor',
+                cursorMode
+              );
+            } catch (e) {}
           }
-
-          try {
-            localStorage.setItem(
-              'vidgrab-cursor',
-              cursorMode
-            );
-          } catch (e) {}
-        });
+        );
       }
 
       if (snowToggle) {
-        snowToggle.addEventListener('change', () => {
-          snowEnabled =
-            snowToggle.checked && !reducedMotion;
+        snowToggle.addEventListener(
+          'change',
+          () => {
+            snowEnabled =
+              snowToggle.checked &&
+              !reducedMotion;
 
-          try {
-            localStorage.setItem(
-              'vidgrab-snow',
-              snowEnabled ? 'on' : 'off'
-            );
-          } catch (e) {}
+            try {
+              localStorage.setItem(
+                'vidgrab-snow',
+                snowEnabled ? 'on' : 'off'
+              );
+            } catch (e) {}
 
-          if (canvas) {
-            canvas.style.display =
-              snowEnabled ? 'block' : 'none';
+            if (canvas) {
+              canvas.style.display =
+                snowEnabled ? 'block' : 'none';
+            }
           }
-        });
+        );
       }
 
       // Custom cursor for desktop devices.
-      if (!coarsePointer && cursor && !reducedMotion) {
+      if (
+        !coarsePointer &&
+        cursor &&
+        !reducedMotion
+      ) {
         let pointerX = -100;
         let pointerY = -100;
         let cursorX = -100;
         let cursorY = -100;
 
-        window.addEventListener('pointermove', event => {
-          pointerX = event.clientX;
-          pointerY = event.clientY;
+        window.addEventListener(
+          'pointermove',
+          event => {
+            pointerX = event.clientX;
+            pointerY = event.clientY;
 
-          cursor.classList.add('visible');
-        }, { passive: true });
+            cursor.classList.add('visible');
+          },
+          { passive: true }
+        );
 
-        window.addEventListener('pointerleave', () => {
-          cursor.classList.remove('visible');
-        });
-
-        document.addEventListener('pointerover', event => {
-          if (
-            event.target &&
-            event.target.closest &&
-            event.target.closest(
-              'a, button, input, select, summary, label, [role="button"]'
-            )
-          ) {
-            cursor.classList.add('is-hovering');
-          } else {
-            cursor.classList.remove('is-hovering');
+        window.addEventListener(
+          'pointerleave',
+          () => {
+            cursor.classList.remove('visible');
           }
-        });
+        );
+
+        document.addEventListener(
+          'pointerover',
+          event => {
+            if (
+              event.target &&
+              event.target.closest &&
+              event.target.closest(
+                'a, button, input, select, summary, label, [role="button"]'
+              )
+            ) {
+              cursor.classList.add('is-hovering');
+            } else {
+              cursor.classList.remove('is-hovering');
+            }
+          }
+        );
 
         const moveCursor = () => {
-          cursorX += (pointerX - cursorX) * .34;
-          cursorY += (pointerY - cursorY) * .34;
+          cursorX +=
+            (pointerX - cursorX) * .34;
+
+          cursorY +=
+            (pointerY - cursorY) * .34;
 
           cursor.style.transform =
             'translate3d(' +
@@ -2339,9 +2944,10 @@ function globalScripts() {
       // ======================================
 
       if (canvas && !reducedMotion) {
-        const context = canvas.getContext('2d', {
-          alpha: true
-        });
+        const context = canvas.getContext(
+          '2d',
+          { alpha: true }
+        );
 
         if (context) {
           let width = 0;
@@ -2363,16 +2969,27 @@ function globalScripts() {
             width = window.innerWidth;
             height = window.innerHeight;
 
-            canvas.width = Math.floor(width * dpr);
-            canvas.height = Math.floor(height * dpr);
+            canvas.width =
+              Math.floor(width * dpr);
+
+            canvas.height =
+              Math.floor(height * dpr);
 
             context.setTransform(
-              dpr, 0, 0, dpr, 0, 0
+              dpr,
+              0,
+              0,
+              dpr,
+              0,
+              0
             );
 
             const count = Math.min(
               105,
-              Math.max(28, Math.floor(width / 10))
+              Math.max(
+                28,
+                Math.floor(width / 10)
+              )
             );
 
             flakes = Array.from(
@@ -2424,18 +3041,28 @@ function globalScripts() {
           );
 
           const drawSnow = () => {
-            context.clearRect(0, 0, width, height);
+            context.clearRect(
+              0,
+              0,
+              width,
+              height
+            );
 
             if (snowEnabled) {
               for (const flake of flakes) {
                 flake.y += flake.speed;
-                flake.x += flake.drift + flake.vx;
+
+                flake.x +=
+                  flake.drift + flake.vx;
 
                 flake.vx *= .94;
 
                 if (pointer.active) {
-                  const dx = flake.x - pointer.x;
-                  const dy = flake.y - pointer.y;
+                  const dx =
+                    flake.x - pointer.x;
+
+                  const dy =
+                    flake.y - pointer.y;
 
                   const distanceSquared =
                     dx * dx + dy * dy;
@@ -2443,20 +3070,24 @@ function globalScripts() {
                   const radius = 82;
 
                   if (
-                    distanceSquared < radius * radius &&
+                    distanceSquared <
+                      radius * radius &&
                     distanceSquared > 1
                   ) {
                     const distance =
                       Math.sqrt(distanceSquared);
 
                     const force =
-                      (1 - distance / radius) * .72;
+                      (1 - distance / radius) *
+                      .72;
 
                     flake.vx +=
                       (dx / distance) * force;
 
                     flake.y +=
-                      (dy / distance) * force * .32;
+                      (dy / distance) *
+                      force *
+                      .32;
                   }
                 }
 
@@ -2477,7 +3108,8 @@ function globalScripts() {
 
                 context.fillStyle =
                   'rgba(232, 243, 255,' +
-                  flake.alpha + ')';
+                  flake.alpha +
+                  ')';
 
                 context.shadowColor =
                   'rgba(180, 218, 255, .55)';
@@ -2505,7 +3137,6 @@ function globalScripts() {
           if (!coarsePointer) {
             requestAnimationFrame(drawSnow);
           } else {
-            // Fewer snowflakes on touch devices.
             flakes = flakes.slice(0, 34);
             requestAnimationFrame(drawSnow);
           }
@@ -2516,140 +3147,170 @@ function globalScripts() {
       // FULL-PAGE TRANSITION
       // ======================================
 
-      document.addEventListener('click', event => {
-        const link =
-          event.target &&
-          event.target.closest
-            ? event.target.closest('a[href]')
-            : null;
+      document.addEventListener(
+        'click',
+        event => {
+          const link =
+            event.target &&
+            event.target.closest
+              ? event.target.closest('a[href]')
+              : null;
 
-        if (
-          !link ||
-          event.defaultPrevented ||
-          event.button !== 0 ||
-          event.metaKey ||
-          event.ctrlKey ||
-          event.shiftKey ||
-          event.altKey
-        ) {
-          return;
-        }
+          if (
+            !link ||
+            event.defaultPrevented ||
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          ) {
+            return;
+          }
 
-        if (
-          link.target === '_blank' ||
-          link.hasAttribute('download')
-        ) {
-          return;
-        }
+          if (
+            link.target === '_blank' ||
+            link.hasAttribute('download')
+          ) {
+            return;
+          }
 
-        let destination;
+          let destination;
 
-        try {
-          destination = new URL(
-            link.href,
-            window.location.href
+          try {
+            destination = new URL(
+              link.href,
+              window.location.href
+            );
+          } catch (e) {
+            return;
+          }
+
+          if (
+            destination.origin !==
+            window.location.origin
+          ) {
+            return;
+          }
+
+          if (
+            destination.pathname ===
+              window.location.pathname &&
+            destination.search ===
+              window.location.search
+          ) {
+            return;
+          }
+
+          if (
+            !['/', '/download'].includes(
+              destination.pathname
+            )
+          ) {
+            return;
+          }
+
+          if (reducedMotion) {
+            return;
+          }
+
+          const overlay =
+            document.getElementById(
+              'pageTransition'
+            );
+
+          const title =
+            document.getElementById(
+              'transitionTitle'
+            );
+
+          const kicker =
+            document.getElementById(
+              'transitionKicker'
+            );
+
+          const description =
+            document.getElementById(
+              'transitionDescription'
+            );
+
+          if (
+            !overlay ||
+            !title ||
+            !kicker ||
+            !description
+          ) {
+            return;
+          }
+
+          if (destination.pathname === '/') {
+            overlay.dataset.destination = 'home';
+
+            kicker.textContent =
+              'RETURNING TO VIDGRAB';
+
+            title.innerHTML =
+              'Choose your<br><span>platform</span>';
+
+            description.textContent =
+              'The platform library is sliding back into view…';
+          } else {
+            overlay.dataset.destination =
+              'download';
+
+            const key = (
+              destination.searchParams.get(
+                'platform'
+              ) || 'other'
+            ).toLowerCase();
+
+            const names = {
+              youtube: 'YouTube',
+              instagram: 'Instagram',
+              tiktok: 'TikTok',
+              facebook: 'Facebook',
+              x: 'X',
+              vimeo: 'Vimeo',
+              dailymotion: 'Dailymotion',
+              reddit: 'Reddit',
+              twitch: 'Twitch',
+              pinterest: 'Pinterest',
+              soundcloud: 'SoundCloud',
+              other: 'Other websites'
+            };
+
+            const platformName =
+              names[key] || 'Media';
+
+            kicker.textContent =
+              'PREPARING ' +
+              platformName.toUpperCase() +
+              ' DOWNLOADER';
+
+            title.innerHTML =
+              'Download with<br><span>VidGrab</span>';
+
+            description.textContent =
+              'Opening your ' +
+              platformName +
+              ' workspace…';
+          }
+
+          event.preventDefault();
+
+          overlay.classList.add('active');
+
+          document.body.classList.add(
+            'is-transitioning'
           );
-        } catch (e) {
-          return;
+
+          window.setTimeout(() => {
+            window.location.assign(
+              destination.href
+            );
+          }, 540);
         }
-
-        if (destination.origin !== window.location.origin) {
-          return;
-        }
-
-        if (
-          destination.pathname === window.location.pathname &&
-          destination.search === window.location.search
-        ) {
-          return;
-        }
-
-        if (
-          !['/', '/download'].includes(destination.pathname)
-        ) {
-          return;
-        }
-
-        if (reducedMotion) {
-          return;
-        }
-
-        const overlay =
-          document.getElementById('pageTransition');
-
-        const title =
-          document.getElementById('transitionTitle');
-
-        const kicker =
-          document.getElementById('transitionKicker');
-
-        const description =
-          document.getElementById('transitionDescription');
-
-        if (
-          !overlay ||
-          !title ||
-          !kicker ||
-          !description
-        ) {
-          return;
-        }
-
-        if (destination.pathname === '/') {
-          overlay.dataset.destination = 'home';
-
-          kicker.textContent = 'RETURNING TO VIDGRAB';
-
-          title.innerHTML =
-            'Choose your<br><span>platform</span>';
-
-          description.textContent =
-            'The platform library is sliding back into view…';
-
-        } else {
-          overlay.dataset.destination = 'download';
-
-          const key = (
-            destination.searchParams.get('platform') || 'other'
-          ).toLowerCase();
-
-          const names = {
-            youtube: 'YouTube',
-            instagram: 'Instagram',
-            tiktok: 'TikTok',
-            facebook: 'Facebook',
-            x: 'X',
-            vimeo: 'Vimeo',
-            dailymotion: 'Dailymotion',
-            reddit: 'Reddit',
-            twitch: 'Twitch',
-            pinterest: 'Pinterest',
-            soundcloud: 'SoundCloud',
-            other: 'Other websites'
-          };
-
-          const platformName = names[key] || 'Media';
-
-          kicker.textContent =
-            'PREPARING ' + platformName.toUpperCase() +
-            ' DOWNLOADER';
-
-          title.innerHTML =
-            'Download with<br><span>VidGrab</span>';
-
-          description.textContent =
-            'Opening your ' + platformName + ' workspace…';
-        }
-
-        event.preventDefault();
-
-        overlay.classList.add('active');
-        document.body.classList.add('is-transitioning');
-
-        window.setTimeout(() => {
-          window.location.assign(destination.href);
-        }, 540);
-      });
+      );
     })();
   `;
 }
@@ -2660,8 +3321,16 @@ function globalScripts() {
 
 function brandMarkup() {
   return `
-    <a class="brand" href="/" aria-label="VidGrab home">
-      <span class="brand-mark" aria-hidden="true">V</span>
+    <a
+      class="brand"
+      href="/"
+      aria-label="VidGrab home"
+    >
+      <span
+        class="brand-mark"
+        aria-hidden="true"
+      >V</span>
+
       <span>VidGrab</span>
     </a>
   `;
@@ -2674,7 +3343,10 @@ function brandMarkup() {
 function footerMarkup() {
   return `
     <footer class="footer">
-      <div>VidGrab · Simple public media link tools</div>
+      <div>
+        VidGrab · Simple public media link tools
+      </div>
+
       <div>
         Only save media you own or have permission to download.
         Source websites may restrict availability.
@@ -2698,7 +3370,10 @@ function pageShell({ title, body }) {
     content="width=device-width, initial-scale=1, viewport-fit=cover"
   >
 
-  <meta name="theme-color" content="#080d1a">
+  <meta
+    name="theme-color"
+    content="#080d1a"
+  >
 
   <meta
     name="description"
@@ -2715,7 +3390,6 @@ function pageShell({ title, body }) {
 </head>
 
 <body>
-
   ${effectsMarkup()}
 
   <div class="page-wrap">
@@ -2725,7 +3399,6 @@ function pageShell({ title, body }) {
   <script>
     ${globalScripts()}
   </script>
-
 </body>
 </html>`;
 }
@@ -2735,59 +3408,57 @@ function pageShell({ title, body }) {
 // ==========================================
 
 app.get('/', (req, res) => {
+  const cards = platforms.map(
+    (platform, index) => `
+      <a
+        class="platform-card"
+        href="/download?platform=${encodeURIComponent(platform.key)}"
+        style="animation-delay:${Math.min(index * 35, 300)}ms"
+      >
+        <span class="logo-wrap">
+          ${
+            platform.logo
+              ? `<img
+                  src="${platform.logo}"
+                  alt="${platform.name}"
+                  loading="lazy"
+                  referrerpolicy="no-referrer"
+                >`
+              : '<span style="font-size:26px;color:#c8bdff">↗</span>'
+          }
+        </span>
 
-  const cards = platforms.map((platform, index) => `
-    <a
-      class="platform-card"
-      href="/download?platform=${encodeURIComponent(platform.key)}"
-      style="animation-delay:${Math.min(index * 35, 300)}ms"
-    >
+        <span class="platform-name">
+          ${platform.name}
+        </span>
 
-      <span class="logo-wrap">
-        ${
-          platform.logo
-            ? `<img
-                src="${platform.logo}"
-                alt="${platform.name}"
-                loading="lazy"
-                referrerpolicy="no-referrer"
-              >`
-            : '<span style="font-size:26px;color:#c8bdff">↗</span>'
-        }
-      </span>
-
-      <span class="platform-name">
-        ${platform.name}
-      </span>
-
-      <span class="platform-desc">
-        ${platform.description}
-      </span>
-
-    </a>
-  `).join('');
+        <span class="platform-desc">
+          ${platform.description}
+        </span>
+      </a>
+    `
+  ).join('');
 
   const body = `
     <header class="topbar">
-
       ${brandMarkup()}
 
       <div class="top-actions">
         ${settingsMarkup()}
 
-        <a class="top-link" href="/download?platform=other">
+        <a
+          class="top-link"
+          href="/download?platform=other"
+        >
           Open downloader ↗
         </a>
       </div>
-
     </header>
 
     ${adUnit(TOP_AD_SLOT)}
 
     <main>
-
       <section class="hero">
-
         <div class="eyebrow">
           <span class="eyebrow-dot"></span>
           ONE PLACE FOR YOUR PUBLIC MEDIA LINKS
@@ -2795,7 +3466,9 @@ app.get('/', (req, res) => {
 
         <h1>
           What do you want to<br>
-          <span class="gradient">download today?</span>
+          <span class="gradient">
+            download today?
+          </span>
         </h1>
 
         <p class="subtitle">
@@ -2805,11 +3478,18 @@ app.get('/', (req, res) => {
         </p>
 
         <div class="feature-strip">
-          <span class="feature-chip">✦ Quality choices</span>
-          <span class="feature-chip">◈ File-size estimates</span>
-          <span class="feature-chip">❄ Interactive winter effects</span>
-        </div>
+          <span class="feature-chip">
+            ✦ Quality choices
+          </span>
 
+          <span class="feature-chip">
+            ◈ File-size estimates
+          </span>
+
+          <span class="feature-chip">
+            ❄ Interactive winter effects
+          </span>
+        </div>
       </section>
 
       <div class="section-heading">
@@ -2817,7 +3497,10 @@ app.get('/', (req, res) => {
         <span>Choose one to continue</span>
       </div>
 
-      <section class="platform-grid" aria-label="Supported platforms">
+      <section
+        class="platform-grid"
+        aria-label="Supported platforms"
+      >
         ${cards}
       </section>
 
@@ -2826,7 +3509,6 @@ app.get('/', (req, res) => {
         VidGrab does not bypass private, paid, DRM-protected,
         or sign-in-only content.
       </p>
-
     </main>
 
     ${adUnit(MAIN_AD_SLOT)}
@@ -2847,23 +3529,26 @@ app.get('/', (req, res) => {
 // ==========================================
 
 app.get('/download', (req, res) => {
-
   const key = String(
     req.query.platform || 'other'
   ).toLowerCase();
 
   const selected =
-    platforms.find(platform => platform.key === key) ||
+    platforms.find(
+      platform => platform.key === key
+    ) ||
     platforms[platforms.length - 1];
 
   const platformLogo = selected.logo
-    ? `<img src="${selected.logo}" alt="" referrerpolicy="no-referrer">`
+    ? `<img
+        src="${selected.logo}"
+        alt=""
+        referrerpolicy="no-referrer"
+      >`
     : '';
 
   const body = `
-
     <header class="topbar">
-
       ${brandMarkup()}
 
       <div class="top-actions">
@@ -2873,13 +3558,11 @@ app.get('/download', (req, res) => {
           ← All platforms
         </a>
       </div>
-
     </header>
 
     ${adUnit(TOP_AD_SLOT)}
 
     <main class="downloader">
-
       <div class="selected-platform">
         ${platformLogo}
         ${selected.name.toUpperCase()} DOWNLOADER
@@ -2896,7 +3579,6 @@ app.get('/download', (req, res) => {
       </p>
 
       <div class="input-row">
-
         <input
           class="url-input"
           type="url"
@@ -2914,7 +3596,6 @@ app.get('/download', (req, res) => {
         >
           Paste
         </button>
-
       </div>
 
       <button
@@ -2922,7 +3603,8 @@ app.get('/download', (req, res) => {
         id="analyzeBtn"
         type="button"
       >
-        Analyze media <span aria-hidden="true">→</span>
+        Analyze media
+        <span aria-hidden="true">→</span>
       </button>
 
       <div
@@ -2932,13 +3614,18 @@ app.get('/download', (req, res) => {
         role="status"
       ></div>
 
-      <div class="video-info" id="videoInfo">
+      <div
+        class="video-info"
+        id="videoInfo"
+      >
         <strong id="videoTitle"></strong>
         <small id="videoDetails"></small>
       </div>
 
-      <section class="quality-section" id="qualitySection">
-
+      <section
+        class="quality-section"
+        id="qualitySection"
+      >
         <div class="quality-head-row">
           <div class="quality-heading">
             Choose your format
@@ -2958,26 +3645,35 @@ app.get('/download', (req, res) => {
         >
           Prepare selected download ↓
         </button>
-
       </section>
 
-      <div class="workflow" aria-label="Download steps">
-
-        <div class="workflow-step current" id="step1">
+      <div
+        class="workflow"
+        aria-label="Download steps"
+      >
+        <div
+          class="workflow-step current"
+          id="step1"
+        >
           <span>1</span>
           Analyze link
         </div>
 
-        <div class="workflow-step" id="step2">
+        <div
+          class="workflow-step"
+          id="step2"
+        >
           <span>2</span>
           Choose quality
         </div>
 
-        <div class="workflow-step" id="step3">
+        <div
+          class="workflow-step"
+          id="step3"
+        >
           <span>3</span>
           Save file
         </div>
-
       </div>
 
       <div class="helper-note">
@@ -2990,7 +3686,6 @@ app.get('/download', (req, res) => {
       <a class="back-link" href="/">
         ← Choose another platform
       </a>
-
     </main>
 
     ${adUnit(MAIN_AD_SLOT)}
@@ -2999,7 +3694,6 @@ app.get('/download', (req, res) => {
 
     <script>
       (() => {
-
         const input =
           document.getElementById('urlInput');
 
@@ -3037,7 +3731,9 @@ app.get('/download', (req, res) => {
         function setStep(active) {
           [1, 2, 3].forEach(number => {
             const element =
-              document.getElementById('step' + number);
+              document.getElementById(
+                'step' + number
+              );
 
             if (element) {
               element.classList.toggle(
@@ -3053,98 +3749,124 @@ app.get('/download', (req, res) => {
           selectedFormat = null;
 
           qualityList.replaceChildren();
-          qualitySection.style.display = 'none';
-          videoInfo.style.display = 'none';
+
+          qualitySection.style.display =
+            'none';
+
+          videoInfo.style.display =
+            'none';
 
           setStep(1);
         }
 
-        pasteBtn.addEventListener('click', async () => {
+        pasteBtn.addEventListener(
+          'click',
+          async () => {
+            try {
+              if (
+                navigator.clipboard &&
+                window.isSecureContext
+              ) {
+                input.value =
+                  await navigator.clipboard.readText();
 
-          try {
+                input.focus();
+              } else {
+                input.focus();
+                input.select();
 
-            if (
-              navigator.clipboard &&
-              window.isSecureContext
-            ) {
-              input.value =
-                await navigator.clipboard.readText();
-
+                showStatus(
+                  'Use Ctrl+V (or Paste) to add your link.',
+                  ''
+                );
+              }
+            } catch (error) {
               input.focus();
-
-            } else {
-              input.focus();
-              input.select();
 
               showStatus(
-                'Use Ctrl+V (or Paste) to add your link.',
+                'Clipboard access was blocked. Paste your link directly into the box.',
                 ''
               );
             }
-
-          } catch (error) {
-
-            input.focus();
-
-            showStatus(
-              'Clipboard access was blocked. Paste your link directly into the box.',
-              ''
-            );
           }
+        );
 
-        });
-
-        input.addEventListener('keydown', event => {
-          if (event.key === 'Enter') {
-            analyzeBtn.click();
+        input.addEventListener(
+          'keydown',
+          event => {
+            if (event.key === 'Enter') {
+              analyzeBtn.click();
+            }
           }
-        });
+        );
 
         function renderFormats(formats) {
-
           qualityList.replaceChildren();
 
           formats.forEach((format, index) => {
+            const label =
+              document.createElement('label');
 
-            const label = document.createElement('label');
-            label.className = 'quality-option';
+            label.className =
+              'quality-option';
 
             label.style.animationDelay =
-              Math.min(index * 45, 270) + 'ms';
+              Math.min(index * 45, 270) +
+              'ms';
 
-            const left = document.createElement('span');
-            left.className = 'quality-left';
+            const left =
+              document.createElement('span');
 
-            const radio = document.createElement('input');
+            left.className =
+              'quality-left';
+
+            const radio =
+              document.createElement('input');
+
             radio.type = 'radio';
             radio.name = 'quality';
             radio.value = format.formatId;
             radio.checked = index === 0;
 
-            const name = document.createElement('span');
-            name.className = 'quality-name';
-            name.textContent = format.label;
+            const name =
+              document.createElement('span');
+
+            name.className =
+              'quality-name';
+
+            name.textContent =
+              format.label;
 
             left.append(radio, name);
 
-            const size = document.createElement('span');
-            size.className = 'quality-size';
+            const size =
+              document.createElement('span');
+
+            size.className =
+              'quality-size';
+
             size.textContent =
-              format.size || 'Size unavailable';
+              format.size ||
+              'Size unavailable';
 
             label.append(left, size);
 
-            radio.addEventListener('change', () => {
+            radio.addEventListener(
+              'change',
+              () => {
+                selectedFormat = format;
 
-              selectedFormat = format;
-
-              document.querySelectorAll('.quality-option')
-                .forEach(option => {
-                  option.classList.remove('active');
+                document.querySelectorAll(
+                  '.quality-option'
+                ).forEach(option => {
+                  option.classList.remove(
+                    'active'
+                  );
                 });
 
-              label.classList.add('active');
-            });
+                label.classList.add('active');
+              }
+            );
 
             if (index === 0) {
               selectedFormat = format;
@@ -3152,7 +3874,6 @@ app.get('/download', (req, res) => {
             }
 
             qualityList.appendChild(label);
-
           });
         }
 
@@ -3160,149 +3881,182 @@ app.get('/download', (req, res) => {
         // ANALYZE MEDIA
         // ====================================
 
-        analyzeBtn.addEventListener('click', async () => {
+        analyzeBtn.addEventListener(
+          'click',
+          async () => {
+            const url = input.value.trim();
 
-          const url = input.value.trim();
-
-          if (!url) {
-            showStatus('Please paste a link first.', 'error');
-            input.focus();
-            return;
-          }
-
-          if (pollingTimer) {
-            clearInterval(pollingTimer);
-            pollingTimer = null;
-          }
-
-          currentUrl = url;
-
-          clearResults();
-
-          analyzeBtn.disabled = true;
-          analyzeBtn.textContent = 'Analyzing link…';
-
-          showStatus(
-            'Checking the source and finding available qualities…'
-          );
-
-          try {
-
-            const response = await fetch('/api/info', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json'
-              },
-              body: JSON.stringify({ url })
-            });
-
-            const data = await response.json();
-
-            if (!response.ok) {
-              throw new Error(
-                data.error || 'Could not analyze this link.'
+            if (!url) {
+              showStatus(
+                'Please paste a link first.',
+                'error'
               );
+
+              input.focus();
+              return;
             }
 
-            availableFormats =
-              Array.isArray(data.formats)
-                ? data.formats
-                : [];
-
-            if (!availableFormats.length) {
-              throw new Error(
-                'No downloadable formats were found for this public link.'
-              );
+            if (pollingTimer) {
+              clearInterval(pollingTimer);
+              pollingTimer = null;
             }
 
-            document.getElementById('videoTitle').textContent =
-              data.title || 'Media found';
+            currentUrl = url;
 
-            const details = [];
+            clearResults();
 
-            if (data.uploader) {
-              details.push(data.uploader);
-            }
+            analyzeBtn.disabled = true;
 
-            if (
-              Number.isFinite(data.duration) &&
-              data.duration > 0
-            ) {
-              const minutes =
-                Math.floor(data.duration / 60);
-
-              const seconds =
-                Math.floor(data.duration % 60);
-
-              details.push(
-                'Duration: ' +
-                minutes + 'm ' +
-                seconds + 's'
-              );
-            }
-
-            if (!details.length) {
-              details.push('Available public formats found');
-            }
-
-            document.getElementById('videoDetails').textContent =
-              details.join(' · ');
-
-            videoInfo.style.display = 'block';
-
-            renderFormats(availableFormats);
-
-            qualitySection.style.display = 'block';
-
-            setStep(2);
+            analyzeBtn.textContent =
+              'Analyzing link…';
 
             showStatus(
-              'Media analyzed. Select a quality and estimated file size below.',
-              'success'
+              'Checking the source and finding available qualities…'
             );
 
-          } catch (error) {
+            try {
+              const response = await fetch(
+                '/api/info',
+                {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type':
+                      'application/json'
+                  },
+                  body: JSON.stringify({ url })
+                }
+              );
 
-            showStatus(
-              error.message ||
-              'Analysis failed. Please try another public link.',
-              'error'
-            );
+              const data =
+                await response.json();
 
-          } finally {
+              if (!response.ok) {
+                throw new Error(
+                  (
+                    data.error ||
+                    'Could not analyze this link.'
+                  ) +
+                  (
+                    data.code
+                      ? ' Reference: ' +
+                        data.code +
+                        '.'
+                      : ''
+                  )
+                );
+              }
 
-            analyzeBtn.disabled = false;
+              availableFormats =
+                Array.isArray(data.formats)
+                  ? data.formats
+                  : [];
 
-            analyzeBtn.innerHTML =
-              'Analyze media <span aria-hidden="true">→</span>';
+              if (!availableFormats.length) {
+                throw new Error(
+                  'No downloadable formats were found for this public link.'
+                );
+              }
+
+              document.getElementById(
+                'videoTitle'
+              ).textContent =
+                data.title ||
+                'Media found';
+
+              const details = [];
+
+              if (data.uploader) {
+                details.push(data.uploader);
+              }
+
+              if (
+                Number.isFinite(data.duration) &&
+                data.duration > 0
+              ) {
+                const minutes =
+                  Math.floor(
+                    data.duration / 60
+                  );
+
+                const seconds =
+                  Math.floor(
+                    data.duration % 60
+                  );
+
+                details.push(
+                  'Duration: ' +
+                  minutes +
+                  'm ' +
+                  seconds +
+                  's'
+                );
+              }
+
+              if (!details.length) {
+                details.push(
+                  'Available public formats found'
+                );
+              }
+
+              document.getElementById(
+                'videoDetails'
+              ).textContent =
+                details.join(' · ');
+
+              videoInfo.style.display =
+                'block';
+
+              renderFormats(
+                availableFormats
+              );
+
+              qualitySection.style.display =
+                'block';
+
+              setStep(2);
+
+              showStatus(
+                'Media analyzed. Select a quality and estimated file size below.',
+                'success'
+              );
+            } catch (error) {
+              showStatus(
+                error.message ||
+                'Analysis failed. Please try another public link.',
+                'error'
+              );
+            } finally {
+              analyzeBtn.disabled = false;
+
+              analyzeBtn.innerHTML =
+                'Analyze media <span aria-hidden="true">→</span>';
+            }
           }
-
-        });
+        );
 
         // ====================================
         // CHECK DOWNLOAD PROGRESS
         // ====================================
 
         async function pollDownload(jobId) {
-
           try {
-
             const response = await fetch(
               '/api/download-status/' +
               encodeURIComponent(jobId),
               { cache: 'no-store' }
             );
 
-            const data = await response.json();
+            const data =
+              await response.json();
 
             if (!response.ok) {
               throw new Error(
-                data.error || 'Could not check download status.'
+                data.error ||
+                'Could not check download status.'
               );
             }
 
             if (data.status === 'ready') {
-
               clearInterval(pollingTimer);
               pollingTimer = null;
 
@@ -3313,19 +4067,25 @@ app.get('/download', (req, res) => {
 
               setStep(3);
 
-              const anchor = document.createElement('a');
+              const anchor =
+                document.createElement('a');
 
               anchor.href =
                 '/api/download-file/' +
                 encodeURIComponent(jobId);
 
-              anchor.style.display = 'none';
+              anchor.style.display =
+                'none';
 
-              document.body.appendChild(anchor);
+              document.body.appendChild(
+                anchor
+              );
+
               anchor.click();
               anchor.remove();
 
-              downloadBtn.disabled = false;
+              downloadBtn.disabled =
+                false;
 
               downloadBtn.textContent =
                 'Prepare selected download ↓';
@@ -3334,7 +4094,6 @@ app.get('/download', (req, res) => {
             }
 
             if (data.status === 'error') {
-
               clearInterval(pollingTimer);
               pollingTimer = null;
 
@@ -3348,9 +4107,7 @@ app.get('/download', (req, res) => {
               data.message ||
               'Preparing your file. This can take a little while for large videos…'
             );
-
           } catch (error) {
-
             if (pollingTimer) {
               clearInterval(pollingTimer);
               pollingTimer = null;
@@ -3363,7 +4120,9 @@ app.get('/download', (req, res) => {
             );
 
             downloadBtn.disabled = false;
-            downloadBtn.textContent = 'Try download again';
+
+            downloadBtn.textContent =
+              'Try download again';
           }
         }
 
@@ -3371,89 +4130,116 @@ app.get('/download', (req, res) => {
         // START DOWNLOAD
         // ====================================
 
-        downloadBtn.addEventListener('click', async () => {
-
-          if (!selectedFormat || !currentUrl) {
-            showStatus(
-              'Analyze a link and select a quality first.',
-              'error'
-            );
-            return;
-          }
-
-          if (pollingTimer) {
-            clearInterval(pollingTimer);
-            pollingTimer = null;
-          }
-
-          downloadBtn.disabled = true;
-          downloadBtn.textContent = 'Preparing…';
-
-          setStep(3);
-
-          showStatus('Adding your download to the queue…');
-
-          try {
-
-            const response = await fetch('/api/download', {
-              method: 'POST',
-
-              headers: {
-                'Content-Type': 'application/json'
-              },
-
-              body: JSON.stringify({
-                url: currentUrl,
-                formatId: selectedFormat.formatId,
-                extractorClient:
-                  selectedFormat.extractorClient || 'default',
-                height: selectedFormat.height || 0,
-                audioOnly: Boolean(selectedFormat.audioOnly)
-              })
-            });
-
-            const data = await response.json();
-
-            if (!response.ok) {
-              throw new Error(
-                data.error || 'Could not start the download.'
+        downloadBtn.addEventListener(
+          'click',
+          async () => {
+            if (
+              !selectedFormat ||
+              !currentUrl
+            ) {
+              showStatus(
+                'Analyze a link and select a quality first.',
+                'error'
               );
+
+              return;
             }
 
-            showStatus(
-              'Your download is queued. Preparing the selected quality…'
-            );
+            if (pollingTimer) {
+              clearInterval(pollingTimer);
+              pollingTimer = null;
+            }
 
-            pollingTimer = setInterval(
-              () => pollDownload(data.jobId),
-              1800
-            );
+            downloadBtn.disabled = true;
 
-            await pollDownload(data.jobId);
-
-          } catch (error) {
-
-            showStatus(
-              error.message || 'Could not start the download.',
-              'error'
-            );
-
-            downloadBtn.disabled = false;
             downloadBtn.textContent =
-              'Prepare selected download ↓';
+              'Preparing…';
 
-            setStep(2);
+            setStep(3);
+
+            showStatus(
+              'Adding your download to the queue…'
+            );
+
+            try {
+              const response = await fetch(
+                '/api/download',
+                {
+                  method: 'POST',
+
+                  headers: {
+                    'Content-Type':
+                      'application/json'
+                  },
+
+                  body: JSON.stringify({
+                    url: currentUrl,
+                    formatId:
+                      selectedFormat.formatId,
+                    extractorClient:
+                      selectedFormat.extractorClient ||
+                      'default',
+                    height:
+                      selectedFormat.height ||
+                      0,
+                    audioOnly:
+                      Boolean(
+                        selectedFormat.audioOnly
+                      )
+                  })
+                }
+              );
+
+              const data =
+                await response.json();
+
+              if (!response.ok) {
+                throw new Error(
+                  data.error ||
+                  'Could not start the download.'
+                );
+              }
+
+              showStatus(
+                'Your download is queued. Preparing the selected quality…'
+              );
+
+              pollingTimer = setInterval(
+                () => pollDownload(
+                  data.jobId
+                ),
+                1800
+              );
+
+              await pollDownload(
+                data.jobId
+              );
+            } catch (error) {
+              showStatus(
+                error.message ||
+                'Could not start the download.',
+                'error'
+              );
+
+              downloadBtn.disabled =
+                false;
+
+              downloadBtn.textContent =
+                'Prepare selected download ↓';
+
+              setStep(2);
+            }
           }
-
-        });
-
+        );
       })();
     </script>
   `;
 
   res.type('html').send(
     pageShell({
-      title: selected.name + ' Downloader — VidGrab',
+      title:
+        selected.name +
+        ' Downloader — VidGrab',
       body
     })
   );
@@ -3463,220 +4249,285 @@ app.get('/download', (req, res) => {
 // MEDIA ANALYSIS API
 // ==========================================
 
-app.post('/api/info', apiRateLimit, async (req, res) => {
+app.post(
+  '/api/info',
+  apiRateLimit,
+  async (req, res) => {
+    const { url } = req.body || {};
 
-  const { url } = req.body || {};
+    const requestId = crypto
+      .randomBytes(6)
+      .toString('hex');
 
-  if (!validateUrl(url)) {
-    return res.status(400).json({
-      error: 'Please enter a supported public media URL.'
-    });
-  }
-
-  try {
-
-    const result = await extractMediaInfo(url);
-
-    const info = result.info;
-    const formats = result.formats;
-
-    return res.json({
-      title: info.title || 'Media found',
-      uploader: info.uploader || info.channel || null,
-      duration: Number.isFinite(Number(info.duration))
-        ? Number(info.duration)
-        : null,
-      extractorClient: result.extractorClient,
-      formats
-    });
-
-  } catch (error) {
-
-    console.error(
-      'Media analysis error:',
-      error && (error.stderr || error.message || error)
+    res.setHeader(
+      'X-Request-Id',
+      requestId
     );
 
-    return res.status(502).json({
-      error: safeErrorMessage(error)
-    });
+    res.setHeader(
+      'Cache-Control',
+      'no-store'
+    );
+
+    if (!validateUrl(url)) {
+      return res.status(400).json({
+        error:
+          'Please enter a supported public media URL.'
+      });
+    }
+
+    try {
+      const result =
+        await extractMediaInfo(url);
+
+      const info = result.info;
+      const formats = result.formats;
+
+      return res.json({
+        title:
+          info.title ||
+          'Media found',
+
+        uploader:
+          info.uploader ||
+          info.channel ||
+          null,
+
+        duration:
+          Number.isFinite(
+            Number(info.duration)
+          )
+            ? Number(info.duration)
+            : null,
+
+        extractorClient:
+          result.extractorClient,
+
+        formats
+      });
+    } catch (error) {
+      const failure = publicError(error);
+
+      logDownloaderError(
+        'Media analysis error',
+        error,
+        requestId
+      );
+
+      return res
+        .status(failure.status)
+        .json({
+          error: failure.message,
+          code: failure.code,
+          requestId
+        });
+    }
   }
-});
+);
 
 // ==========================================
 // START DOWNLOAD JOB
 // ==========================================
 
-app.post('/api/download', apiRateLimit, (req, res) => {
+app.post(
+  '/api/download',
+  apiRateLimit,
+  (req, res) => {
+    const {
+      url,
+      formatId
+    } = req.body || {};
 
-  const { url, formatId } = req.body || {};
+    const extractorClient = 'default';
 
-  const extractorClient =
-    req.body &&
-    req.body.extractorClient === 'web_embedded'
-      ? 'web_embedded'
-      : 'default';
+    if (!validateUrl(url)) {
+      return res.status(400).json({
+        error:
+          'Please enter a supported public media URL.'
+      });
+    }
 
-  if (
-    extractorClient === 'web_embedded' &&
-    !isYouTubeUrl(url)
-  ) {
-    return res.status(400).json({
-      error: 'Invalid media source selection.'
+    if (
+      typeof formatId !== 'string' ||
+      !/^[a-zA-Z0-9_.-]{1,80}$/.test(formatId)
+    ) {
+      return res.status(400).json({
+        error:
+          'Invalid quality selection. Please analyze the link again.'
+      });
+    }
+
+    const id = crypto
+      .randomBytes(18)
+      .toString('hex');
+
+    const job = {
+      id,
+      url,
+      formatId,
+      extractorClient,
+
+      height:
+        Number.isFinite(
+          Number(req.body.height)
+        )
+          ? Math.max(
+              0,
+              Math.min(
+                4320,
+                Number(req.body.height)
+              )
+            )
+          : 0,
+
+      audioOnly:
+        req.body.audioOnly === true,
+
+      status: 'queued',
+
+      message:
+        'Waiting for an available download slot',
+
+      error: null,
+      filePath: null,
+      fileName: null,
+      fileSize: null,
+      downloadStarted: false,
+      createdAt: Date.now()
+    };
+
+    jobs.set(id, job);
+    downloadQueue.push(job);
+
+    processQueue();
+
+    return res.status(202).json({
+      jobId: id,
+      status: job.status
     });
   }
-
-  if (!validateUrl(url)) {
-    return res.status(400).json({
-      error: 'Please enter a supported public media URL.'
-    });
-  }
-
-  if (
-    typeof formatId !== 'string' ||
-    !/^[a-zA-Z0-9_.-]{1,80}$/.test(formatId)
-  ) {
-    return res.status(400).json({
-      error: 'Invalid quality selection. Please analyze the link again.'
-    });
-  }
-
-  const id = crypto.randomBytes(18).toString('hex');
-
-  const job = {
-    id,
-    url,
-    formatId,
-    extractorClient,
-
-    height: Number.isFinite(Number(req.body.height))
-      ? Math.max(0, Math.min(4320, Number(req.body.height)))
-      : 0,
-
-    audioOnly: req.body.audioOnly === true,
-
-    status: 'queued',
-    message: 'Waiting for an available download slot',
-    error: null,
-    filePath: null,
-    fileName: null,
-    fileSize: null,
-    downloadStarted: false,
-    createdAt: Date.now()
-  };
-
-  jobs.set(id, job);
-  downloadQueue.push(job);
-
-  processQueue();
-
-  return res.status(202).json({
-    jobId: id,
-    status: job.status
-  });
-});
+);
 
 // ==========================================
 // DOWNLOAD STATUS
 // ==========================================
 
-app.get('/api/download-status/:id', (req, res) => {
+app.get(
+  '/api/download-status/:id',
+  (req, res) => {
+    const job = jobs.get(req.params.id);
 
-  const job = jobs.get(req.params.id);
+    if (!job) {
+      return res.status(404).json({
+        error:
+          'This download has expired. Please start again.'
+      });
+    }
 
-  if (!job) {
-    return res.status(404).json({
-      error: 'This download has expired. Please start again.'
+    return res.json({
+      status: job.status,
+      message: job.message,
+      error: job.error,
+      fileSize: job.fileSize
+        ? formatSize(job.fileSize)
+        : null
     });
   }
-
-  return res.json({
-    status: job.status,
-    message: job.message,
-    error: job.error,
-    fileSize: job.fileSize
-      ? formatSize(job.fileSize)
-      : null
-  });
-});
+);
 
 // ==========================================
 // SEND FINISHED FILE
 // ==========================================
 
-app.get('/api/download-file/:id', async (req, res) => {
+app.get(
+  '/api/download-file/:id',
+  async (req, res) => {
+    const job = jobs.get(req.params.id);
 
-  const job = jobs.get(req.params.id);
-
-  if (!job) {
-    return res.status(404).send(
-      'This download has expired. Please start again.'
-    );
-  }
-
-  if (job.status !== 'ready' || !job.filePath) {
-    return res.status(409).send(
-      'This file is not ready yet. Please return to VidGrab and wait for preparation to finish.'
-    );
-  }
-
-  if (job.downloadStarted) {
-    return res.status(409).send(
-      'This download link has already been used. Start a new download if needed.'
-    );
-  }
-
-  job.downloadStarted = true;
-
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader(
-    'Content-Length',
-    String(job.fileSize)
-  );
-
-  res.download(
-    job.filePath,
-    job.fileName || 'VidGrab-download',
-    async error => {
-
-      if (error) {
-        console.error(
-          'File delivery error:',
-          error.message
-        );
-
-        job.downloadStarted = false;
-        return;
-      }
-
-      removeJobFiles(job);
-      jobs.delete(job.id);
+    if (!job) {
+      return res.status(404).send(
+        'This download has expired. Please start again.'
+      );
     }
-  );
-});
+
+    if (
+      job.status !== 'ready' ||
+      !job.filePath
+    ) {
+      return res.status(409).send(
+        'This file is not ready yet. Please return to VidGrab and wait for preparation to finish.'
+      );
+    }
+
+    if (job.downloadStarted) {
+      return res.status(409).send(
+        'This download link has already been used. Start a new download if needed.'
+      );
+    }
+
+    job.downloadStarted = true;
+
+    res.setHeader(
+      'Cache-Control',
+      'no-store'
+    );
+
+    res.setHeader(
+      'Content-Length',
+      String(job.fileSize)
+    );
+
+    res.download(
+      job.filePath,
+      job.fileName || 'VidGrab-download',
+      async error => {
+        if (error) {
+          console.error(
+            'File delivery error:',
+            error.message
+          );
+
+          job.downloadStarted = false;
+          return;
+        }
+
+        removeJobFiles(job);
+        jobs.delete(job.id);
+      }
+    );
+  }
+);
 
 // ==========================================
 // HEALTH CHECK
 // ==========================================
 
 app.get('/api/health', (req, res) => {
+  const health = toolHealth();
 
-  res.json({
-    status: 'OK',
+  res.setHeader(
+    'Cache-Control',
+    'no-store'
+  );
+
+  res.status(
+    health.downloaderReady ? 200 : 503
+  ).json({
+    status:
+      health.downloaderReady
+        ? 'OK'
+        : 'DEGRADED',
+
     service: 'VidGrab',
     downloader: 'yt-dlp',
-    nodeVersion: process.version,
 
-    denoAvailable: DENO_AVAILABLE,
-    denoVersion: DENO_VERSION,
-
-    ffmpegAvailable: Boolean(ffmpegPath),
+    ...health,
 
     queuedDownloads: downloadQueue.length,
     activeDownloads,
 
     youtubeNote:
-      'YouTube may limit formats or require source-side verification; the embedded-player fallback only supports videos that allow embedding.'
+      'These checks verify installed tools. Individual videos can still be restricted or unavailable at their source.'
   });
 });
 
@@ -3685,10 +4536,13 @@ app.get('/api/health', (req, res) => {
 // ==========================================
 
 app.use((error, req, res, next) => {
-
   console.error(
     'Server error:',
-    error && (error.stack || error.message || error)
+    error && (
+      error.stack ||
+      error.message ||
+      error
+    )
   );
 
   if (res.headersSent) {
@@ -3696,7 +4550,8 @@ app.use((error, req, res, next) => {
   }
 
   res.status(500).json({
-    error: 'An unexpected server error occurred. Please try again.'
+    error:
+      'An unexpected server error occurred. Please try again.'
   });
 });
 
@@ -3704,24 +4559,47 @@ app.use((error, req, res, next) => {
 // START SERVER
 // ==========================================
 
-app.listen(PORT, '0.0.0.0', () => {
+if (require.main === module) {
+  app.listen(
+    PORT,
+    '0.0.0.0',
+    () => {
+      console.log(
+        'VidGrab running on port ' + PORT
+      );
 
-  console.log('VidGrab running on port ' + PORT);
+      console.log(
+        'Downloader tools:',
+        JSON.stringify(toolHealth())
+      );
 
-  console.log(
-    'FFmpeg available: ' + Boolean(ffmpegPath)
+      if (!YTDLP_TOOL.available) {
+        console.error(
+          'yt-dlp startup check failed:',
+          YTDLP_TOOL.error
+        );
+      }
+
+      if (!JS_RUNTIME) {
+        console.error(
+          'No supported JavaScript runtime was found.'
+        );
+      }
+
+      if (!FFMPEG_TOOL.available) {
+        console.error(
+          'FFmpeg startup check failed:',
+          FFMPEG_TOOL.error
+        );
+      }
+    }
   );
+}
 
-  console.log(
-    'Deno available: ' +
-    DENO_AVAILABLE +
-    (DENO_VERSION ? ' (' + DENO_VERSION + ')' : '')
-  );
-
-  if (!DENO_AVAILABLE) {
-    console.warn(
-      'YouTube JavaScript challenge support may be incomplete: Deno was not found on PATH.'
-    );
-  }
-
-});
+module.exports = {
+  app,
+  publicError,
+  extractMediaInfo,
+  getAvailableFormats,
+  toolHealth
+};
